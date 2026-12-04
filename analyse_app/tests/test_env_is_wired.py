@@ -44,7 +44,7 @@ def _keys_read_from_config() -> set[str]:
 
 def test_ips_api_key_reaches_config_from_the_environment(monkeypatch):
     """The specific regression. Fails without the __init__.py wiring."""
-    monkeypatch.setenv("IPS_API_KEY", "from-the-environment")
+    monkeypatch.setenv("EPS_API_KEY", "from-the-environment")
     app = make_app()
     assert app.config.get("IPS_API_KEY") == "from-the-environment"
 

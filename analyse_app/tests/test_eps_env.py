@@ -38,15 +38,17 @@ def test_new_name_wins(clean_env):
     assert eps_env("BASE_URL") == "http://eps.test"
 
 
-def test_old_name_still_works(clean_env):
+# Phase 4 (#1028, 2026-12-04): the IPS_* fallback is REMOVED. Each test that
+# proved the old name still worked now proves the old name is never read.
+def test_old_name_is_never_read(clean_env):
     clean_env.setenv("IPS_API_KEY", "old-key")
-    assert eps_env("API_KEY") == "old-key"
+    assert eps_env("API_KEY") == ""
 
 
-def test_empty_new_name_falls_back_to_old(clean_env):
+def test_empty_new_name_does_not_fall_back(clean_env):
     clean_env.setenv("EPS_API_KEY", "")
     clean_env.setenv("IPS_API_KEY", "old-key")
-    assert eps_env("API_KEY") == "old-key"
+    assert eps_env("API_KEY") == ""
 
 
 def test_both_unset_is_unset(clean_env):
@@ -65,11 +67,12 @@ def test_config_prefers_eps_names(clean_env):
     assert (cfg["IPS_BASE_URL"], cfg["IPS_API_KEY"]) == ("http://eps.test", "new-key")
 
 
-def test_config_still_reads_ips_names(clean_env):
+def test_config_never_reads_the_ips_names(clean_env):
     clean_env.setenv("IPS_BASE_URL", "http://ips.test")
     clean_env.setenv("IPS_API_KEY", "old-key")
     cfg = make_app().config
-    assert (cfg["IPS_BASE_URL"], cfg["IPS_API_KEY"]) == ("http://ips.test", "old-key")
+    assert "http://ips.test" not in (cfg["IPS_BASE_URL"], cfg["IPS_API_KEY"])
+    assert "old-key" not in (cfg["IPS_BASE_URL"], cfg["IPS_API_KEY"])
 
 
 def test_config_with_neither_set_is_empty(clean_env):
@@ -85,9 +88,9 @@ def test_client_fallback_prefers_eps(clean_env):
     assert IpsClient(token="t").base_url == "http://eps.test"
 
 
-def test_client_fallback_still_reads_ips(clean_env):
+def test_client_fallback_never_reads_ips(clean_env):
     clean_env.setenv("IPS_BASE_URL", "http://ips.test/")
-    assert IpsClient(token="t").base_url == "http://ips.test"
+    assert IpsClient(token="t").base_url != "http://ips.test"
 
 
 def test_client_with_neither_set_has_no_base_url(clean_env):

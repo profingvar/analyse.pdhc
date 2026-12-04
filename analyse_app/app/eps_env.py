@@ -18,7 +18,7 @@ import os
 
 
 def eps_env(name: str, default=""):
-    new = os.environ.get(f"EPS_{name}")
-    if new:
-        return new
-    return os.environ.get(f"IPS_{name}", default)
+    """``EPS_<name>``, else ``default``. An ``IPS_*`` variable is never read
+    (#1028, phase 4 of #1015)."""
+    value = os.environ.get(f"EPS_{name}")
+    return default if value is None else value

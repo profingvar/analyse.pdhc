@@ -376,3 +376,5 @@
 - /Users/martiningvar/T7_sidewinder/analyse.pdhc/analyse_app/.env.example
 - /Users/martiningvar/T7_sidewinder/analyse.pdhc/progress.md
 - /Users/martiningvar/T7_sidewinder/analyse.pdhc/changed_files.md
+
+- 2026-12-04 #1028 (phase 4 of #1015): EPS_* only - the IPS_* environment fallback is removed; fallback tests flipped to "never read"; .env.example note
