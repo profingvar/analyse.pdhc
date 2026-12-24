@@ -72,7 +72,8 @@ class TestOverTime:
 
     def _points(self, n=400, seed=2):
         rnd = random.Random(seed)
-        return [(rnd.randrange(0, 90), rnd.gauss(5, 1)) for _ in range(n)]
+        return [(f"p{i}", rnd.randrange(0, 90), rnd.gauss(5, 1))
+                for i in range(n)]
 
     @pytest.mark.parametrize("n_nodes", [1, 2, 4])
     def test_bin_means_are_exact_across_nodes(self, n_nodes):
@@ -88,19 +89,49 @@ class TestOverTime:
             assert m["sum"] == pytest.approx(p["sum"], rel=1e-12)
 
     def test_mismatched_bins_are_refused(self):
-        a = over_time.local([(1, 1.0)], bin_days=7, range_days=(0, 90))
-        b = over_time.local([(1, 1.0)], bin_days=14, range_days=(0, 90))
+        a = over_time.local([("p", 1, 1.0)], bin_days=7, range_days=(0, 90))
+        b = over_time.local([("p", 1, 1.0)], bin_days=14, range_days=(0, 90))
         with pytest.raises(ValueError, match="different bins"):
             over_time.merge([a, b])
 
     def test_sparse_periods_are_suppressed_not_dropped(self):
-        pts = [(1, 5.0)] * 2 + [(40, 5.0)] * 40
+        pts = ([(f"a{i}", 1, 5.0) for i in range(2)]
+               + [(f"b{i}", 40, 5.0) for i in range(40)])
         r = over_time.finalize(over_time.merge(
             [over_time.local(pts, bin_days=7, range_days=(0, 90))]), P)
         labels = [b["label"] for b in r.pooled["bins"]]
         assert len(labels) == len(set(labels))
         assert any(b["n"] == "<k" for b in r.pooled["bins"])
         assert any("time periods are hidden" in n for n in r.notes)
+
+    def _run(self, pts):
+        return over_time.finalize(over_time.merge(
+            [over_time.local(pts, bin_days=30, range_days=(0, 90))]), P)
+
+    def test_many_measurements_of_few_patients_are_hidden(self):
+        """Two patients measured ten times each are two patients."""
+        r = self._run([(f"p{i % 2}", i, 61.5) for i in range(20)])
+        assert r.pooled["bins"][0]["n"] == "<k"
+        assert "61.5" not in repr(r.to_json())
+
+    def test_each_patient_counts_once_per_period(self):
+        pts = [(f"p{i}", 1, 10.0) for i in range(5)]
+        pts += [("often", d, 40.0) for d in range(20)]
+        b = self._run(pts).pooled["bins"][0]
+        assert b["n"] == 6
+        assert b["mean"] == pytest.approx(15.0)      # not (50 + 800) / 25
+
+    def test_a_node_that_counts_measurements_is_refused(self):
+        old = over_time.local([("p", 1, 1.0)], bin_days=30, range_days=(0, 90))
+        del old.data["unit"]
+        with pytest.raises(ValueError, match="older version"):
+            over_time.merge([old])
+
+    def test_no_pid_leaves_the_node(self):
+        p = over_time.local([("pid-x", 1, 1.0), ("pid-x", 500, 1.0)],
+                            bin_days=30, range_days=(0, 90))
+        assert "pid-x" not in repr(p.to_json())
+        assert p.data["outside"] is True              # not how many
 
     def test_it_says_time_is_relative_not_calendar(self):
         r = over_time.finalize(over_time.merge(
@@ -166,7 +197,7 @@ class TestOutputsAreClean:
             compare_groups.finalize(compare_groups.merge(
                 [compare_groups.local({"A": a, "B": b})]), P),
             over_time.finalize(over_time.merge(
-                [over_time.local([(i % 80, 1.0) for i in range(300)],
+                [over_time.local([(f"p{i}", i % 80, 1.0) for i in range(300)],
                                  bin_days=7, range_days=(0, 90))]), P),
             completeness.finalize(completeness.merge(
                 [completeness.local(

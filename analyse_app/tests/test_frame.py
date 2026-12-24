@@ -230,4 +230,7 @@ class TestOverTimeKeepsTheSeries:
         rows = [{"pid": "p1", "concept": "x", "value": float(d), "day_offset": d}
                 for d in range(10)]
         assert len(series(rows, spec.variables[0])) == 10
+        # each point names its patient, so the engine can count patients
+        assert ({pid for pid, _, _ in series(rows, spec.variables[0])}
+                == {r["pid"] for r in rows})
         assert len(build(rows, spec)) == 1

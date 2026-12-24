@@ -222,6 +222,8 @@ def combine(spec: AnalysisSpec, node_runs: list[dict[str, Any]], *,
                 f"worked out by comparing with the other sources.")
         if not parts:
             continue
+        if hasattr(module, "drop_exposed"):
+            parts = module.drop_exposed(parts, k)
         merged = module.merge(parts)
         result = module.finalize(merged, merged_policy).to_json()
         result["by_source"] = _safe_by_source(module, parts, merged_policy)

@@ -100,10 +100,48 @@ def test_a_small_category_hides_every_sources_figures():
      lambda m, s: m.local([{"pid": "p", "v": SECRET}], ["v"], source=s)),
     ("over_time", {"type": "over_time", "var": "v", "bin_days": 30,
                    "range_days": [0, 90]},
-     lambda m, s: m.local([(d, SECRET) for d in range(20)], bin_days=30,
+     lambda m, s: m.local([("p", d, SECRET) for d in range(20)], bin_days=30,
                           range_days=(0, 90), source=s)),
 ])
 def test_one_patient_gives_nothing_in_any_analysis(kind, analysis, make):
     over = {"index_event": {"observation": "x"}} if kind == "over_time" else {}
     out = _combine(_spec(analysis, **over), _run("b", 1, make(REGISTRY[kind], "b")))
     assert out["results"] == []
+
+
+def _trend(node, n, points):
+    return _run(node, n, REGISTRY["over_time"].local(
+        points, bin_days=30, range_days=(0, 90), source=node))
+
+
+TREND = {"type": "over_time", "var": "v", "bin_days": 30, "range_days": [0, 90]}
+
+
+def test_a_period_with_one_patient_from_a_large_source():
+    """'b' has 20 patients but one of them in the second period. 'a' alone,
+    subtracted from both together, would give that one's value."""
+    spec = _spec(TREND, index_event={"observation": "x"})
+    a = [(f"a{i}", d, float(i)) for i in range(20) for d in (1, 31)]
+    b = [(f"b{i}", 1, float(i)) for i in range(20)] + [("b0", 31, SECRET)]
+    r = _combine(spec, _trend("a", 20, a), _trend("b", 20, b))["results"][0]
+    first, second, third = r["pooled"]["bins"]
+    assert first["n"] == 40
+    assert second["n"] == 20 and second["mean"] == pytest.approx(9.5)
+    assert third["n"] == 0
+    assert r["by_source"] == {"a": {"suppressed": True}, "b": {"suppressed": True}}
+
+
+def test_a_period_may_reach_the_minimum_together():
+    spec = _spec(TREND, index_event={"observation": "x"})
+    a = [(f"a{i}", 1, 1.0) for i in range(3)]
+    b = [(f"b{i}", 1, 3.0) for i in range(3)]
+    r = _combine(spec, _trend("a", 20, a), _trend("b", 20, b))["results"][0]
+    assert r["pooled"]["bins"][0]["n"] == 6
+    assert r["pooled"]["bins"][0]["mean"] == pytest.approx(2.0)
+
+
+def test_a_period_left_out_everywhere_is_hidden_not_called_empty():
+    spec = _spec(TREND, index_event={"observation": "x"})
+    pts = [(f"b{i}", 1, 1.0) for i in range(20)] + [("b0", 31, SECRET)]
+    r = _combine(spec, _trend("b", 20, pts))["results"][0]
+    assert r["pooled"]["bins"][1]["n"] == "<k"

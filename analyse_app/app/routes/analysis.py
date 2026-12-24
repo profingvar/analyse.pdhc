@@ -173,6 +173,31 @@ def _compare_block(block, pooled, k_min, lang):
     block["sentence"] = " ".join(said) if said else None
 
 
+def _over_time_block(block, pooled, k_min, lang, title) -> None:
+    points = []
+    for b in pooled["bins"]:
+        lo, hi = b.get("ci95") or (None, None)
+        point = {"mean": b["mean"]}
+        if lo is not None:
+            point.update(ci_low=lo, ci_high=hi)
+        points.append(point)
+    block["svg"] = charts.curve(
+        [{"name": "", "points": points}], title=title,
+        x_label=("dagar sedan indexhändelse" if lang == "sv"
+                 else "days since index event"))
+
+    def cell(v):
+        return "" if v is None else (
+            f"{v:.2f}" if isinstance(v, float) else _show(v, k_min))
+    head = (("Period", "Patienter", "Medelvärde") if lang == "sv"
+            else ("Period", "Patients", "Mean"))
+    block["table"] = charts.data_table(
+        list(head), [[b["label"], cell(b["n"]), cell(b["mean"])]
+                     for b in pooled["bins"]], caption=title)
+    if any(b["n"] == SUPPRESSED for b in pooled["bins"]):
+        block["sentence"] = sentences.suppression_sentence(k_min, lang)
+
+
 def _completeness_block(block, pooled, lang):
     miss = pooled.get("missingness") or {}
     head = (("Variabel", "Saknas", "Av", "Andel saknad")
@@ -242,11 +267,11 @@ def _render_result(result, mode: str, lang: str,
                 _corr_block(block, pooled, lang)
             elif kind == "compare_groups":
                 _compare_block(block, pooled, k_min, lang)
-            elif kind == "over_time" and pooled.get("series"):
-                block["svg"] = charts.curve(
-                    pooled["series"], title=_title_for(r, kind),
-                    x_label=("dagar sedan indexhändelse" if lang == "sv"
-                             else "days since index event"))
+            elif kind == "over_time" and pooled.get("bins"):
+                # Until 2026-12-24 this asked for `series`, which the engine
+                # has never produced, so no trend was ever drawn.
+                _over_time_block(block, pooled, k_min, lang,
+                                 _title_for(r, kind))
             elif kind == "completeness":
                 _completeness_block(block, pooled, lang)
         except Exception as e:                       # noqa: BLE001

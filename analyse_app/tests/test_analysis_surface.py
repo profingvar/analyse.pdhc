@@ -316,6 +316,9 @@ class TestTheNodesExplanationSurvives:
         kinds = [b["kind"] for b in payload["blocks"]]
         assert "over_time" in kinds, (
             f"a trend over dated rows produced nothing: {payload['notes']}")
+        block = payload["blocks"][kinds.index("over_time")]
+        assert "<polyline" in block["svg"], "the card is there but the curve is not"
+        assert "Medelvärde" in block["table"]
 
     def test_the_double_counting_warning_is_actually_shown(self, app, client):
         """linkage_sentence was written, tested, and never called."""

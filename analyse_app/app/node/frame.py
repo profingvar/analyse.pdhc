@@ -146,15 +146,16 @@ def build(rows: Sequence[dict], spec) -> list[dict]:
     return frame
 
 
-def series(rows: Sequence[dict], var) -> list[tuple[int, float]]:
-    """(day_offset, value) for one variable — the ONE engine input that is not
-    per-patient. `over_time` plots observations against time, so collapsing to
-    one value per patient first would destroy the thing being drawn."""
+def series(rows: Sequence[dict], var) -> list[tuple[str, int, float]]:
+    """(pid, day_offset, value) for one variable — the ONE engine input that is
+    not one record per patient. `over_time` plots observations against time, so collapsing to
+    one value per patient first would destroy the thing being drawn. The pid is
+    there so the engine can count patients rather than measurements."""
     out = []
     for r in rows:
         if r.get("concept") != var.from_ or not _in_window(r, var.window_days):
             continue
         day, val = r.get("day_offset"), _numeric(r.get("value"))
-        if day is not None and val is not None:
-            out.append((int(day), val))
+        if r.get("pid") and day is not None and val is not None:
+            out.append((r["pid"], int(day), val))
     return out

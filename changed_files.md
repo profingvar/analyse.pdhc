@@ -380,3 +380,5 @@
 - 2026-12-04 #1028 (phase 4 of #1015): EPS_* only - the IPS_* environment fallback is removed; fallback tests flipped to "never read"; .env.example note
 - 2026-12-24 cdr1 out of group figures, pseudonymised cdr2 out of named-patient lookups, node cohort asked from the CDR: app/analyse/{federation,stats,canonical,openehr,observations_search}.py, app/node/{cohort_source,reader,service}.py, app/routes/researcher.py, app/__init__.py, .env.example, tests
 - 2026-12-24 app/coordinator/merge.py: per-source figures pass the disclosure rules; exposed small sources are left out. tests/test_small_sources.py
+
+- 2026-12-24 time trends count patients, not measurements: `analyse_app/app/engine/over_time.py` (one value per patient and period, `drop_exposed`, `unit`), `analyse_app/app/node/frame.py` (`series` names the patient), `analyse_app/app/coordinator/merge.py`, `analyse_app/app/routes/analysis.py` (the curve is drawn; it asked for a field the engine never produced), tests test_engine2, test_small_sources, test_frame, test_analysis_surface.
