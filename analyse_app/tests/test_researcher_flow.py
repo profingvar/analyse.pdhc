@@ -20,8 +20,8 @@ from tests.conftest import make_app
 @pytest.fixture
 def app():
     return make_app(CDR_ENDPOINTS=[
-        {"cdr_id": "cdr1", "base_url": "http://cdr1", "region_label": "Norrland"},
-        {"cdr_id": "cdr2", "base_url": "http://cdr2", "region_label": "Skåne"},
+        {"cdr_id": "cdr3", "base_url": "http://cdr3", "region_label": "Norrland"},
+        {"cdr_id": "cdrnorrland", "base_url": "http://cdrnorrland", "region_label": "Skåne"},
     ])
 
 
@@ -69,22 +69,22 @@ def _dispatch(routes):
 
 def test_define_cohort_returns_id_and_count(client):
     routes = [
-        (lambda m, u, p, j: "/api/v1/fhir/Patient" in u and "cdr1" in u,
+        (lambda m, u, p, j: "/api/v1/fhir/Patient" in u and "cdr3" in u,
          {"entry": [{"resource": _mk_patient("p1")},
                     {"resource": _mk_patient("p2")}]}),
-        (lambda m, u, p, j: "/api/v1/fhir/Patient" in u and "cdr2" in u,
+        (lambda m, u, p, j: "/api/v1/fhir/Patient" in u and "cdrnorrland" in u,
          {"entry": [{"resource": _mk_patient("p3")}]}),
-        (lambda m, u, p, j: "/api/v1/fhir/Condition" in u and "cdr1" in u,
+        (lambda m, u, p, j: "/api/v1/fhir/Condition" in u and "cdr3" in u,
          {"entry": [{"resource": {"resourceType": "Condition",
                                   "subject": {"reference": "Patient/p2"}}}]}),
-        (lambda m, u, p, j: "/api/v1/fhir/Condition" in u and "cdr2" in u,
+        (lambda m, u, p, j: "/api/v1/fhir/Condition" in u and "cdrnorrland" in u,
          {"entry": [{"resource": {"resourceType": "Condition",
                                   "subject": {"reference": "Patient/p3"}}}]}),
     ]
     with patch("app.analyse.federation.requests.request",
                side_effect=_dispatch(routes)):
         resp = client.post("/api/cohort", json={
-            "cdr_ids": ["cdr1", "cdr2"],
+            "cdr_ids": ["cdr3", "cdrnorrland"],
             "conditions": ["https://termbank.pdhc.se/CodeSystem/snomed/44054006"],
         })
     assert resp.status_code == 201
@@ -97,7 +97,7 @@ def test_list_cohorts(client):
                {"entry": [{"resource": _mk_patient("p1")}]})]
     with patch("app.analyse.federation.requests.request",
                side_effect=_dispatch(routes)):
-        client.post("/api/cohort", json={"cdr_ids": ["cdr1"]})
+        client.post("/api/cohort", json={"cdr_ids": ["cdr3"]})
     r = client.get("/api/cohort")
     assert r.status_code == 200
     assert r.get_json()["n"] >= 1
@@ -111,7 +111,7 @@ def test_cohort_histogram_merges_two_cdrs(client, ips_patients):
     with patch("app.analyse.federation.requests.request",
                side_effect=_dispatch(routes_define)):
         cid = client.post("/api/cohort",
-                          json={"cdr_ids": ["cdr1", "cdr2"]}).get_json()["cohort_id"]
+                          json={"cdr_ids": ["cdr3", "cdrnorrland"]}).get_json()["cohort_id"]
 
     a = {"resourceType": "Bundle", "entry": [
         {"resource": _mk_obs(f"p{i}", "4548-4", 5.0 + (i % 30) * 0.1)}
@@ -120,8 +120,8 @@ def test_cohort_histogram_merges_two_cdrs(client, ips_patients):
         {"resource": _mk_obs(f"q{i}", "4548-4", 6.0 + (i % 30) * 0.1)}
         for i in range(80)]}
     routes_hist = [
-        (lambda m, u, p, j: "/api/v1/fhir/Observation" in u and "cdr1" in u, a),
-        (lambda m, u, p, j: "/api/v1/fhir/Observation" in u and "cdr2" in u, b),
+        (lambda m, u, p, j: "/api/v1/fhir/Observation" in u and "cdr3" in u, a),
+        (lambda m, u, p, j: "/api/v1/fhir/Observation" in u and "cdrnorrland" in u, b),
     ]
     with patch("app.analyse.federation.requests.request",
                side_effect=_dispatch(routes_hist)):
@@ -141,7 +141,7 @@ def test_cohort_export_csv_has_expected_header(client):
     with patch("app.analyse.federation.requests.request",
                side_effect=_dispatch(routes_define)):
         cid = client.post("/api/cohort",
-                          json={"cdr_ids": ["cdr1"]}).get_json()["cohort_id"]
+                          json={"cdr_ids": ["cdr3"]}).get_json()["cohort_id"]
 
     routes_export = [(lambda m, u, p, j: "/api/v1/fhir/Observation" in u,
                       {"entry": [{"resource": _mk_obs("p1", "4548-4", 6.4)},
@@ -167,7 +167,7 @@ def test_scatter_truncates_above_cap(client, ips_patients):
     with patch("app.analyse.federation.requests.request",
                side_effect=_dispatch(routes_define)):
         cid = client.post("/api/cohort",
-                          json={"cdr_ids": ["cdr1"]}).get_json()["cohort_id"]
+                          json={"cdr_ids": ["cdr3"]}).get_json()["cohort_id"]
 
     obs_x = [_mk_obs(g, "4548-4", 6.0 + i * 0.01) for i, g in enumerate(members)]
     obs_y = [_mk_obs(g, "29463-7", 70.0 + i * 0.5) for i, g in enumerate(members)]

@@ -75,7 +75,7 @@ def search_compositions():
     if perr:
         return perr
 
-    registry = CdrRegistry.from_config(current_app.config)
+    registry = CdrRegistry.for_named_patients(current_app.config)
     if not registry.all:
         return jsonify({
             "patient": patient,
@@ -112,7 +112,7 @@ def patient_compositions(patient):
     if perr:
         return perr
 
-    registry = CdrRegistry.from_config(current_app.config)
+    registry = CdrRegistry.for_named_patients(current_app.config)
     if not registry.all:
         return jsonify({
             "patient": patient,

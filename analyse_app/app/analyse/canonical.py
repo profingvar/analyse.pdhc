@@ -62,7 +62,7 @@ def query_table(table_name):
     offset = int(request.args.get("offset", 0))
     metric = (request.args.get("metric") or "").strip() or None
 
-    registry = CdrRegistry.from_config(current_app.config)
+    registry = CdrRegistry.for_named_patients(current_app.config)
     if not registry.all:
         return jsonify({
             "table": table_name,

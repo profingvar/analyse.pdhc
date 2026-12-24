@@ -39,8 +39,10 @@ class _FakeRegistry:
     all = [_FakeEndpoint()]
 
     @classmethod
-    def from_config(cls, _cfg):
+    def for_named_patients(cls, _cfg):
         return cls()
+
+    for_group_analysis = for_named_patients
 
 
 @pytest.fixture

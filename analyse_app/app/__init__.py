@@ -166,6 +166,9 @@ def create_app(config=None) -> Flask:
     app.config.setdefault(
         "ANALYSE_NODE_COHORT", os.environ.get("ANALYSE_NODE_COHORT"))
     app.config.setdefault(
+        "ANALYSE_NODE_COHORT_FROM_CDR",
+        os.environ.get("ANALYSE_NODE_COHORT_FROM_CDR", ""))
+    app.config.setdefault(
         "ANALYSE_ALLOW_LIVE_DATA",
         os.environ.get("ANALYSE_ALLOW_LIVE_DATA", "").lower()
         in ("1", "true", "yes"))

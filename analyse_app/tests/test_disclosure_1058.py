@@ -58,7 +58,7 @@ def _cdr(method, url, params=None, json=None, headers=None, timeout=None):
 
 
 def _app(**cfg):
-    base = dict(CDR_ENDPOINTS=[{"cdr_id": "cdr1", "base_url": "http://cdr1",
+    base = dict(CDR_ENDPOINTS=[{"cdr_id": "cdr3", "base_url": "http://cdr3",
                                 "region_label": "R"}],
                 RECORD_BASE_URL=RECORD, RECORD_DISCLOSURE_KEY="k-test",
                 DISCLOSURE_SEND_MODE="inline")
@@ -74,7 +74,7 @@ def members(ips_patients):
 def _cohort(app):
     with app.app_context():
         c = Cohort(guid="c0c0c0c0-0000-4000-8000-000000000001",
-                   filter={"cdr_ids": ["cdr1"]}, members=[P1, P2, P3], n=3)
+                   filter={"cdr_ids": ["cdr3"]}, members=[P1, P2, P3], n=3)
         db.session.add(c)
         db.session.commit()
         return c.guid

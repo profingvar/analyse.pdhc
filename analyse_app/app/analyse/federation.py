@@ -62,20 +62,23 @@ class CdrEndpoint:
 #: the real multi-organisation data. A policy that is only expressed by a
 #: variable's absence is a policy nobody can see.
 #:
-#: DESCRIPTIVE, not enforcing — and that is now a decision, not an omission.
-#: #734 asked whether the care-delivery / analysis split is a legal boundary or
-#: just current wiring. **Operator 2026-10-02: just wiring, at this stage.** So
-#: nothing refuses cdr1 in code; adding it to CDR_ENDPOINTS federates it, which
-#: is the intended behaviour for now.
+#: ENFORCED for group analysis since 2026-12-24 (operator), by
+#: ``CdrRegistry.for_group_analysis``. Until then it was descriptive (#734,
+#: operator 2026-10-02: "just wiring, at this stage"). What changed: cdr2 now
+#: holds cdr1's patients under pseudonyms, so counting both counts them twice.
 #:
-#: If that ever changes — if the split becomes a basis-for-processing boundary
-#: rather than a deployment choice — the guard belongs in
-#: ``CdrRegistry.from_config`` so it fails at startup by name, not at a call
-#: site mid-analysis. Do not rely on this dict to be that guard.
+#: cdr1 may still be in CDR_ENDPOINTS. gateway's provider pull
+#: (observations_search) finds a provider's own results there, and uses
+#: ``from_config``.
 NON_FEDERATED_CDRS = {
     "cdr1": ("care-delivery CDR — written by gateway.pdhc and read per-patient "
-             "by dashboard. Not part of the analysis estate (#712)."),
+             "by dashboard. Its patients are analysed in cdr2, under "
+             "pseudonyms."),
 }
+
+#: CDRs whose patients carry pseudonyms (mirror.pdhc). Nothing asked for by a
+#: real patient or service request GUID can ever be found there.
+PSEUDONYMISED_CDRS = frozenset({"cdr2"})
 
 
 class CdrRegistry:
@@ -100,6 +103,18 @@ class CdrRegistry:
                 region_label=raw.get("region_label", ""),
             ))
         return cls(endpoints)
+
+    @classmethod
+    def for_group_analysis(cls, app_config: dict) -> "CdrRegistry":
+        """The CDRs a group figure may be computed over."""
+        return cls([e for e in cls.from_config(app_config).all
+                    if e.cdr_id not in NON_FEDERATED_CDRS])
+
+    @classmethod
+    def for_named_patients(cls, app_config: dict) -> "CdrRegistry":
+        """The CDRs that can hold a patient known by the real GUID."""
+        return cls([e for e in cls.from_config(app_config).all
+                    if e.cdr_id not in PSEUDONYMISED_CDRS])
 
     @property
     def all(self) -> list[CdrEndpoint]:

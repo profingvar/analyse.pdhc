@@ -18,8 +18,8 @@ def _app():
     return make_app(
         GATEWAY_PDHC_SERVICE_KEY="test-gw-key",
         CDR_ENDPOINTS=[
-            {"cdr_id": "cdr1", "base_url": "http://cdr1.example"},
-            {"cdr_id": "cdr2", "base_url": "http://cdr2.example"},
+            {"cdr_id": "cdr3", "base_url": "http://cdr3.example"},
+            {"cdr_id": "cdrnorrland", "base_url": "http://cdrnorrland.example"},
         ],
     )
 
@@ -39,7 +39,7 @@ def _hdr_p(purpose="statistics", **kw):
 
 def _fan(ok_bodies):
     results = [
-        FanoutResult(cdr_id=f"cdr{i+1}", base_url=f"http://cdr{i+1}",
+        FanoutResult(cdr_id=("cdr3", "cdrnorrland")[i], base_url=f"http://{i}",
                      region_label="", ok=True, status_code=200,
                      body=b, elapsed_ms=10)
         for i, b in enumerate(ok_bodies)
@@ -118,7 +118,7 @@ def test_canonical_merges_rows_with_cdr_tag():
     assert r.status_code == 200
     body = r.get_json()
     assert body["total"] == 3
-    assert {row["_cdr_id"] for row in body["rows"]} == {"cdr1", "cdr2"}
+    assert {row["_cdr_id"] for row in body["rows"]} == {"cdr3", "cdrnorrland"}
 
 
 # --- openehr ---------------------------------------------------------------
@@ -139,7 +139,7 @@ def test_openehr_composition_search_merges():
     assert r.status_code == 200
     body = r.get_json()
     assert body["total"] == 3
-    assert {x["_cdr_id"] for x in body["compositions"]} == {"cdr1", "cdr2"}
+    assert {x["_cdr_id"] for x in body["compositions"]} == {"cdr3", "cdrnorrland"}
 
 
 # --- observations search (#291) --------------------------------------------

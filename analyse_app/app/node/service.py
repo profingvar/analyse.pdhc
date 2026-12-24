@@ -23,7 +23,8 @@ from app.privacy.disclosure import DisclosurePolicy
 from app.spec import AnalysisSpec, spec_hash
 from app.version import VERSION
 
-from .cohort_source import CohortError, CohortSource, ConfiguredCohortSource
+from .cohort_source import (
+    CohortError, CohortSource, cohort_source_from_config)
 from .policy import NodePolicy, PolicyError
 from .reader import ConsentUnavailable, NodeReader, ReadError
 from .runner import NodeRefusal, run_spec
@@ -71,12 +72,13 @@ class NodeContext:
                 "in ips.pdhc and both fail closed, so this node could not "
                 "lawfully read anything")
 
+        reader = NodeReader(base_url=policy.cdr_base_url, service_key=key)
         return cls(
             policy=policy,
-            reader=NodeReader(base_url=policy.cdr_base_url, service_key=key),
+            reader=reader,
             ips_base_url=ips,
             ips_api_key=config.get("IPS_API_KEY", "") or "",
-            cohort_source=ConfiguredCohortSource(config),
+            cohort_source=cohort_source_from_config(config, reader),
             allow_live=bool(config.get("ANALYSE_ALLOW_LIVE_DATA", False)),
         )
 

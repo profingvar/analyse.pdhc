@@ -103,7 +103,7 @@ def search_observations():
     patient = (request.args.get("patient") or "").strip() or None
     sr_set = set(sr_guids)
 
-    registry = CdrRegistry.from_config(current_app.config)
+    registry = CdrRegistry.for_named_patients(current_app.config)
     if not registry.all:
         return jsonify(_empty_bundle()), 200
 

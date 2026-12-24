@@ -240,6 +240,21 @@ class NodeReader:
                 rows.extend(chunk)
         return rows
 
+    def list_patients(self, *, purpose: str) -> list[str]:
+        """Everyone the CDR holds observations for and may show for this
+        purpose. Uses the counting mode of its Observation search, so consent
+        and audit apply as they do to rows. A CDR that does not know the mode
+        answers with a page of rows instead; that is refused, because a page is
+        not everyone.
+        """
+        body = self._get_checked("Observation",
+                                 {"_pdhc_counts": "patient,code"},
+                                 self._headers(purpose=purpose))
+        if body.get("resourceType") != "PdhcCounts":
+            raise ReadError("this CDR cannot list its patients")
+        return sorted({c["patient"] for c in body.get("counts") or []
+                       if c.get("patient")})
+
     def read_demographics(self, *, purpose: str,
                           patient_guids: Iterable[str],
                           research_projects: Iterable[str] = (),

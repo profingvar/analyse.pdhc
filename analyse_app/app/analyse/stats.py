@@ -50,7 +50,7 @@ def federated_stats():
     if err:
         return jsonify(err[0]), err[1]
 
-    registry = CdrRegistry.from_config(current_app.config)
+    registry = CdrRegistry.for_group_analysis(current_app.config)
     totals = {k: 0 for k in _COUNT_KEYS}
     if not registry.all:
         return jsonify({

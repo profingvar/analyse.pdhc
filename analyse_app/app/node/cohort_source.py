@@ -14,23 +14,16 @@ node resolves its cohort locally, through a `CohortSource`.
 
 ## What is NOT built, and must not be mistaken for built
 
-Deriving a cohort from `spec.cohort.include` against a live CDR. Two separate
-things are missing for that, neither of them transport:
+Deriving a cohort from `spec.cohort.include` in the CDR's own query. This
+module returns CANDIDATES; the runner applies the spec's criteria to them
+afterwards (#696).
 
-1. **The node runner never applies `spec.cohort` at all.** `run_spec()` takes
-   an already-resolved list of patient guids; the spec's inclusion criteria
-   are not read by anything on the node path. That predates this ticket.
-2. **The CDR exposes no patient-listing endpoint** that a node could use to
-   answer "which of your patients match this". It can narrow a cohort it is
-   already given — `GET /api/v1/fhir/Observation` takes a `patient`
-   allowlist, a `code` and a `value-quantity` predicate — but every one of
-   those needs the patient guids it is meant to produce. (Corrected by #823:
-   this used to say the read client speaks to `/api/v1/observations/search`.
-   It did, and no CDR has ever served that path.)
+## Who the candidates are
 
-`ConfiguredCohortSource` is therefore what a real deployment gets today: the
-operator pins the cohort per node. That is a real limitation, written down
-rather than papered over with an invented endpoint.
+* `ConfiguredCohortSource`: the operator pins a list per node.
+* `CdrCohortSource` (`ANALYSE_NODE_COHORT_FROM_CDR=true`): everyone the CDR
+  holds observations for. For a CDR that fills gradually, cdr2, where a pinned
+  list is out of date after the next run of the mirror.
 """
 from __future__ import annotations
 
@@ -91,3 +84,36 @@ class ConfiguredCohortSource:
                 f"{self._key} is set but empty — refusing to report a figure "
                 f"over nobody as though it were an answer")
         return guids
+
+
+class CdrCohortSource:
+    """Everyone this node's CDR holds observations for, asked anew per run.
+
+    The purpose travels with the question, so the CDR's consent filter and read
+    audit apply to the listing itself. Spärr and the spec's criteria are applied
+    afterwards, by the runner.
+    """
+
+    def __init__(self, reader):
+        self._reader = reader
+
+    def resolve(self, spec) -> list[str]:
+        guids = self._reader.list_patients(purpose=spec.purpose.value)
+        if not guids:
+            raise CohortError(
+                "this node's CDR holds no patient that may be read for "
+                f"'{spec.purpose.value}'")
+        return guids
+
+
+def cohort_source_from_config(config, reader) -> CohortSource:
+    """Exactly one of the two settings. Both set is refused: which list was
+    used would otherwise depend on a precedence nobody reads."""
+    from_cdr = str(config.get("ANALYSE_NODE_COHORT_FROM_CDR") or "").lower() \
+        in ("1", "true", "yes")
+    if not from_cdr:
+        return ConfiguredCohortSource(config)
+    if config.get("ANALYSE_NODE_COHORT"):
+        raise CohortError("ANALYSE_NODE_COHORT and ANALYSE_NODE_COHORT_FROM_CDR "
+                          "are both set; choose one")
+    return CdrCohortSource(reader)
