@@ -80,6 +80,15 @@ NON_FEDERATED_CDRS = {
 #: real patient or service request GUID can ever be found there.
 PSEUDONYMISED_CDRS = frozenset({"cdr2"})
 
+#: What such a CDR is told a read is for, unless the caller already said. It
+#: refuses a read that states nothing, and only group figures ever reach it
+#: (``for_named_patients`` leaves it out).
+#:
+#: Not sent to the others. Their patients are consent-filtered against eps
+#: before this point, and cdrnorrland has no eps to ask: a stated purpose makes
+#: it refuse everything (503, measured 2026-12-24).
+GROUP_PURPOSE = {"X-Access-Purpose": "statistics"}
+
 
 class CdrRegistry:
     """In-process registry of CDR endpoints.
@@ -229,7 +238,10 @@ def fanout(
     results: list[FanoutResult] = []
     with ThreadPoolExecutor(max_workers=max_workers) as ex:
         futures = {
-            ex.submit(_call_one, ep, method, path, params, json, headers, timeout): ep
+            ex.submit(_call_one, ep, method, path, params, json,
+                      ({**GROUP_PURPOSE, **headers}
+                       if ep.cdr_id in PSEUDONYMISED_CDRS else headers),
+                      timeout): ep
             for ep in targets
         }
         for fut in as_completed(futures):

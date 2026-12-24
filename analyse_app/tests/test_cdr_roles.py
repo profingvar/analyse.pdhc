@@ -70,13 +70,14 @@ def test_the_workspace_inventory_leaves_cdr1_out_and_says_so(client):
     assert [e["cdr_id"] for e in body["excluded"]] == ["cdr1"]
 
 
-def test_the_workspace_states_its_purpose_on_patient_rows(client):
+def test_only_the_pseudonymised_cdr_is_told_the_purpose(client):
+    """cdrnorrland has no eps: a stated purpose would make it refuse."""
     from app.routes import researcher
     c, asked = client
     with c.application.test_request_context():
         researcher._measure_counts(None)
-    assert asked and all(h["X-Access-Purpose"] == "statistics"
-                         for _, _, h in asked)
+    assert {host: h.get("X-Access-Purpose") for host, _, h in asked} == {
+        "cdr2": "statistics", "cdr3": None, "cdrnorrland": None}
 
 
 def _spec(purpose="statistics"):

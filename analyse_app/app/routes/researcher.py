@@ -37,7 +37,6 @@ from app.models import db, Cohort, AnalyseAudit
 from app.services.audit import audit_read
 from app.services.ips_client import IpsUnreachable, _default_client as _ips_client
 from app.analyse.cohort import CohortFilter, intersect_patient_sets, to_predicate_searches
-from app.analyse.purpose import PURPOSE_HEADER
 from app.analyse.federation import (
     CdrRegistry,
     concat_series,
@@ -154,7 +153,6 @@ def _resolve_members(filt: CohortFilter) -> tuple[set[str], dict]:
             _registry(),
             method="GET",
             path=f"api/v1/fhir/{resource_type}",
-            extra_headers=_PURPOSE,
             cdr_ids=filt.cdr_ids or None,
             params=params,
             org_guids_header=auth["org_guids"],
@@ -260,10 +258,6 @@ def _apply_sparr(members: set[str]) -> tuple[set[str], dict]:
 #: consent join. That belongs to the path that knows it is doing research,
 #: not to this one, which does not.
 COHORT_PURPOSE = "statistics"
-
-#: Sent with every read of patient rows, so the CDR applies the same purpose
-#: itself. cdr2 (pseudonymised) refuses a read that does not state one.
-_PURPOSE = {PURPOSE_HEADER: COHORT_PURPOSE}
 
 
 def _apply_research_consent(members: set[str]) -> tuple[set[str], dict]:
@@ -456,7 +450,6 @@ def _measure_counts(cdr_ids) -> tuple[dict, list[dict]]:
         _registry(),
         method="GET",
         path="api/v1/fhir/Observation",
-        extra_headers=_PURPOSE,
         cdr_ids=cdr_ids or None,
         params={"_pdhc_counts": "patient,code",
                 "_count": str(measure_counts.ROW_PAGE)},
@@ -617,7 +610,6 @@ def cohort_histogram(cohort_id: str, canonical: str):
         _registry(),
         method="GET",
         path="api/v1/fhir/Observation",
-        extra_headers=_PURPOSE,
         cdr_ids=cdr_filter or None,
         params={"code": code_arg, "_count": "10000"},
         org_guids_header=auth["org_guids"],
@@ -656,7 +648,6 @@ def cohort_boxplot(cohort_id: str, canonical: str):
         _registry(),
         method="GET",
         path="api/v1/fhir/Observation",
-        extra_headers=_PURPOSE,
         cdr_ids=cdr_filter or None,
         params={"code": code_arg, "_count": "5000"},
         org_guids_header=auth["org_guids"],
@@ -747,7 +738,6 @@ def cohort_trend(cohort_id: str):
         _registry(),
         method="GET",
         path="api/v1/fhir/Observation",
-        extra_headers=_PURPOSE,
         cdr_ids=cdr_filter or None,
         params={
             "code": _normalise_canonical(canonical),
@@ -862,7 +852,6 @@ def cohort_export(cohort_id: str):
                 _registry(),
                 method="GET",
                 path="api/v1/fhir/Observation",
-                extra_headers=_PURPOSE,
                 cdr_ids=cdr_filter or None,
                 params={"code": _normalise_canonical(canonical), "_count": "10000"},
                 org_guids_header=auth["org_guids"],
@@ -1032,14 +1021,12 @@ def _paired_observations(cohort: dict, x_canonical: str, y_canonical: str,
     out: list[dict] = []
     x_resp = fanout(_registry(), method="GET",
                     path="api/v1/fhir/Observation",
-                    extra_headers=_PURPOSE,
                     cdr_ids=cdr_filter or None,
                     params={"code": _normalise_canonical(x_canonical), "_count": "10000"},
                     org_guids_header=auth["org_guids"],
                     is_admin_header=auth["is_admin"])
     y_resp = fanout(_registry(), method="GET",
                     path="api/v1/fhir/Observation",
-                    extra_headers=_PURPOSE,
                     cdr_ids=cdr_filter or None,
                     params={"code": _normalise_canonical(y_canonical), "_count": "10000"},
                     org_guids_header=auth["org_guids"],
