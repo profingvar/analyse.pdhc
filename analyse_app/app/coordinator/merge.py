@@ -23,7 +23,7 @@ from typing import Any
 
 from app.engine import REGISTRY
 from app.engine.base import Partial
-from app.privacy.disclosure import DisclosurePolicy
+from app.privacy.disclosure import SUPPRESSED, DisclosurePolicy
 from app.spec import AnalysisSpec, provenance
 
 
@@ -32,7 +32,7 @@ class SourceStatus:
     source: str
     ok: bool
     reason: str | None = None
-    n_patients: int = 0
+    n_patients: int | str = 0            # "<5" when there are too few to state
     pooled: bool = True
 
 
@@ -50,6 +50,53 @@ class RunResult:
             "provenance": self.provenance,
             "notes": list(self.notes),
         }
+
+
+def _size(p: Partial, patients: dict[str, Any]) -> int:
+    """How many patients this partial describes, as well as it can say."""
+    n = p.data.get("n")
+    return n if isinstance(n, int) else int(patients.get(p.source, 0) or 0)
+
+
+def _drop_exposed(parts: list[Partial], patients: dict[str, Any],
+                  k: int) -> tuple[list[Partial], list[str]]:
+    """Small sources may be pooled when they reach the minimum TOGETHER.
+
+    That is what joint analysis is for. But when all the small ones together
+    are fewer than ``k``, running the same question without them and
+    subtracting gives their patients' values back, so they are left out.
+    """
+    small = [p for p in parts if 0 < _size(p, patients) < k]
+    if not small or sum(_size(p, patients) for p in small) >= k:
+        return parts, []
+    dropped = {id(p) for p in small}
+    return ([p for p in parts if id(p) not in dropped],
+            [p.source for p in small if p.source])
+
+
+def _holds_suppressed(value: Any) -> bool:
+    if isinstance(value, dict):
+        return value.get("suppressed") is True or any(
+            _holds_suppressed(v) for v in value.values())
+    if isinstance(value, (list, tuple)):
+        return any(_holds_suppressed(v) for v in value)
+    return value == SUPPRESSED
+
+
+def _safe_by_source(module, parts: list[Partial],
+                    policy: DisclosurePolicy) -> dict[str, dict[str, Any]]:
+    """Each source's figure under the SAME rules as the pooled one.
+
+    Until 2026-12-24 the raw sums and counts were passed through here, and one
+    patient's value from cdr2 was readable in a result whose pooled figure was
+    correctly hidden. If any source has something to hide, none is shown: the
+    hidden one would be the pooled figure minus the others.
+    """
+    figures = {p.source: module.finalize(module.merge([p]), policy).pooled
+               for p in parts if p.source is not None}
+    if any(_holds_suppressed(f) for f in figures.values()):
+        return {src: {"suppressed": True} for src in figures}
+    return figures
 
 
 def combine(spec: AnalysisSpec, node_runs: list[dict[str, Any]], *,
@@ -119,6 +166,12 @@ def combine(spec: AnalysisSpec, node_runs: list[dict[str, Any]], *,
         if src in policies:
             merged_policy = merged_policy.stricter_of(policies[src])
 
+    k = merged_policy.k_min
+    patients = {r["node_id"]: r.get("n_patients", 0) for r in node_runs}
+    for s in out.sources:
+        if isinstance(s.n_patients, int) and 0 < s.n_patients < k:
+            s.n_patients = f"<{k}"
+
     # Group partials by ANALYSIS across sources — the analysis's position in
     # the spec. Until 2026-11-20 this grouped by `kind`, so a spec with two
     # `describe`s (sleep and birth year) came back as ONE describe with n=102:
@@ -161,8 +214,17 @@ def combine(spec: AnalysisSpec, node_runs: list[dict[str, Any]], *,
         module = REGISTRY.get(kind)
         if module is None:
             continue
+        parts, left_out = _drop_exposed(parts, patients, k)
+        if left_out:
+            out.notes.append(
+                f"{', '.join(sorted(repr(s) for s in left_out))}: too few "
+                f"patients, so left out of '{kind}'. Included, they could be "
+                f"worked out by comparing with the other sources.")
+        if not parts:
+            continue
         merged = module.merge(parts)
         result = module.finalize(merged, merged_policy).to_json()
+        result["by_source"] = _safe_by_source(module, parts, merged_policy)
         if isinstance(key, int) and key < len(spec.analyses):
             result["analysis_index"] = key
             a = spec.analyses[key]
