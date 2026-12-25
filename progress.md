@@ -2589,3 +2589,9 @@ What counts as a disclosure here (classified by what leaves analyse):
   numbers not measured — no local data. Known gap left as-is: if the receipt
   commit itself fails, the export is served without receipt or disclosure
   (pre-existing; logged as a warning).
+
+## 2026-12-24 — time trends count patients
+Deployed (app, node_cdr2, node_cdr3; rollback tag `:pretrend`). Each patient counts once per period. The curve
+is drawn now (it never was). Suite 754. Checked live: describe/completeness across cdr2+cdr3. NOT checked live:
+a trend, since no node's policy permits over_time. Open: the web page cannot start a live run
+(`project=` should be `project_id=`, routes/analysis.py); see mirror.pdhc/newtask.txt 4.
