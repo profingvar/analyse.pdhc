@@ -69,7 +69,7 @@
       <tr><th>Källa</th><th>Svarade</th><th>Patienter</th></tr>
       {% for s in sources %}
         <tr><td>{{ s.source }}</td>
-            <td>{{ 'ja' if s.ok else 'nej' }}</td>
+            <td>{{ 'ja' if s.ok else 'nej' }}{% if s.reason %} <span class="muted">({{ s.reason }})</span>{% endif %}</td>
             <td>{{ s.n_patients }}</td></tr>
       {% endfor %}
     </table>

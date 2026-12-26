@@ -20,7 +20,6 @@ import yaml
 
 from app.privacy.disclosure import SUPPRESSED, DisclosurePolicy
 from app.spec import AnalysisSpec, canonical_json, spec_hash
-from app.testing import scan_object
 
 
 def load_spec(path: str) -> AnalysisSpec:
@@ -77,10 +76,9 @@ def register(app):
                        "store; runs in different projects cannot be joined.")
     def spec_run(path, sources, out, dry_run, project):
         """Run a spec through the coordinator, across the configured nodes."""
-        from app.coordinator import NoSourcesAnswered, SourceStatus, run_distributed
+        from app.coordinator import NoSourcesAnswered, ResultLeak, run_configured
         from app.transport.client import endpoints_from_config
         from app.transport.envelope import secret_from_config
-        from app.version import VERSION
 
         try:
             spec = load_spec(path)
@@ -113,52 +111,28 @@ def register(app):
             click.echo("No analysis was run and no data was read.")
             return
 
-        # #684: the fan-out is real now. Sources named in the spec but not
-        # configured as endpoints are reported as unconfigured rather than
-        # silently dropped — a spec that asks about five regions and runs
-        # against three must not look like an answer about five.
-        endpoints = [e for e in endpoints_from_config(app.config)
-                     if e.node_id in wanted]
-        missing = sorted(set(wanted) - {e.node_id for e in endpoints})
-
+        if not {e.node_id for e in endpoints_from_config(app.config)} & set(wanted):
+            click.echo("no configured node for: " + ", ".join(sorted(wanted)),
+                       err=True)
+            raise SystemExit(2)
         try:
-            secret = secret_from_config(app.config)
+            secret_from_config(app.config)
         except Exception as e:
             click.echo(str(e), err=True)
             raise SystemExit(2)
 
-        if not endpoints:
-            click.echo("no configured node for: " + ", ".join(missing),
-                       err=True)
-            raise SystemExit(2)
-
         try:
-            result = run_distributed(
-                spec, endpoints, secret, project_id=project,
-                coordinator_version=VERSION,
-                timeout=float(app.config.get("ANALYSE_NODE_TIMEOUT", 60.0)))
+            result = run_configured(app.config, spec, project_id=project,
+                                    sources=wanted)
         except NoSourcesAnswered as e:
             click.echo(str(e), err=True)
             raise SystemExit(4)
-
-        for node_id in missing:
-            result.sources.append(
-                SourceStatus(source=node_id, ok=False,
-                             reason="no endpoint configured for this source"))
-        if missing:
-            result.notes.append(
-                f"{len(missing)} source(s) in this spec have no configured "
-                f"endpoint and contributed nothing: {', '.join(missing)}.")
-
-        payload = result.to_json()
-
-        leaks = scan_object(payload, where="cli output")
-        if leaks:
+        except ResultLeak as e:
             # Refuse to print rather than emit something the gate would have
             # caught later, in a file somebody had already sent on.
-            click.echo(f"refusing to print: {len(leaks)} identifier-like "
-                       f"values in the result", err=True)
+            click.echo(f"refusing to print: {e}", err=True)
             raise SystemExit(3)
+        payload = result.to_json()
 
         if out:
             Path(out).mkdir(parents=True, exist_ok=True)

@@ -35,7 +35,7 @@ import json
 from typing import Any
 
 from flask import (
-    Blueprint, Response, current_app, jsonify, render_template, request,
+    Blueprint, Response, current_app, g, jsonify, render_template, request,
 )
 
 from app.services.role_guards import researcher_required
@@ -77,14 +77,13 @@ def _can_run_live() -> bool:
 def _run(spec: AnalysisSpec) -> tuple[Any, str]:
     """(result, mode). `mode` is reported to the user, never inferred by them."""
     if _can_run_live():
-        from app.coordinator import run_distributed
-        from app.transport.client import endpoints_from_config
-        from app.transport.envelope import secret_from_config
-        endpoints = [e for e in endpoints_from_config(current_app.config)
-                     if e.node_id in set(spec.sources)]
-        result = run_distributed(
-            spec, endpoints, secret_from_config(current_app.config),
-            project=current_app.config.get("ANALYSE_PROJECT_ID") or "default")
+        from app.coordinator import run_configured
+        project = current_app.config.get("ANALYSE_PROJECT_ID")
+        if not project:
+            raise RuntimeError("ANALYSE_PROJECT_ID is not set, so the nodes "
+                               "cannot tell which project key to use")
+        result = run_configured(current_app.config, spec, project_id=project)
+        _log_run(spec, result)
         return result, "live"
 
     from app.testing import synth
@@ -93,11 +92,34 @@ def _run(spec: AnalysisSpec) -> tuple[Any, str]:
     return synth.run(spec, sources), "synthetic"
 
 
+def _log_run(spec: AnalysisSpec, result) -> None:
+    """Who asked what of which sources. Before the answer is shown: a run on
+    real sources that cannot be logged is not delivered."""
+    from app.privacy.disclosure import DisclosurePolicy
+    from app.services.audit import _org_ids, _session_id, _user_guid
+    from app.services.run_audit import record_run
+    blob = getattr(g, "access_blob", None)
+    k_min = (result.provenance or {}).get("k_min_applied") or 5
+    record_run(user_guid=_user_guid(blob), user_org_guids=_org_ids(blob),
+               session_id=_session_id(blob), spec=spec,
+               sources={s.source: s.n_patients for s in result.sources},
+               policy=DisclosurePolicy(k_min=k_min),
+               suppression_applied=(
+                   any(isinstance(s.n_patients, str) for s in result.sources)
+                   or SUPPRESSED in json.dumps(result.results, default=str)))
+
+
 def _title_for(r: dict[str, Any], kind: str) -> str:
     """A chart titled "histogram" tells the reader nothing they cannot see.
     Prefer the variable the analysis was about."""
-    by = r.get("by_source") or {}
-    return by.get("var") or r.get("var") or kind
+    return _var_of(r) or kind
+
+
+def _var_of(r: dict[str, Any]) -> str | None:
+    """`vars` is what the coordinator sends; the others are older shapes."""
+    names = r.get("vars") or []
+    return ((r.get("by_source") or {}).get("var") or r.get("var")
+            or (", ".join(names) if names else None))
 
 
 def _show(v: Any, k_min: int) -> Any:
@@ -235,7 +257,7 @@ def _render_result(result, mode: str, lang: str,
         block = _block(kind)
         try:
             if kind == "describe":
-                var = (r.get("by_source") or {}).get("var") or "värdet"
+                var = _var_of(r) or "värdet"
                 block["sentence"] = sentences.describe_sentence(
                     var, pooled, lang=lang)
             elif kind == "histogram" and pooled.get("bins"):
@@ -306,8 +328,8 @@ def _render_result(result, mode: str, lang: str,
     return {
         "blocks": blocks,
         "notes": notes,
-        "sources": [{"source": s.source, "ok": s.ok,
-                     "n_patients": s.n_patients}
+        "sources": [{"source": s.source, "ok": s.ok, "reason": s.reason,
+                     "n_patients": _show(s.n_patients, k_min)}
                     for s in (getattr(result, "sources", []) or [])],
         "provenance": recipes.provenance_rows({"provenance": prov}),
         "mode": mode,
@@ -323,7 +345,8 @@ def workspace():
         live=live,
         sources=_live_sources(),
         synth_nodes=SYNTH_NODES, synth_patients=SYNTH_PATIENTS,
-        example=json.dumps(_EXAMPLE_SPEC, indent=2, ensure_ascii=False))
+        example=json.dumps(_live_example(_live_sources()) if live
+                           else _EXAMPLE_SPEC, indent=2, ensure_ascii=False))
 
 
 @bp.post("/run")
@@ -374,9 +397,31 @@ def export_csv():
         "Content-Disposition": 'attachment; filename="aggregates.csv"'})
 
 
+#: plan.pdhc's "Systolic blood pressure".
+SYSTOLIC = "abf6ba5f-0b82-4163-94ec-4b6eb111cd2b"
+
+
+def _live_example(sources: list[str]) -> dict[str, Any]:
+    """An example the configured nodes can answer. `statistics` is the purpose
+    that every source permits."""
+    return {
+        "title": "Systoliskt blodtryck per källa",
+        "purpose": "statistics",
+        "sources": sources,
+        "cohort": {"include": [
+            {"observation": SYSTOLIC, "op": ">=", "value": 0}]},
+        "variables": [{"name": "systoliskt blodtryck", "from": SYSTOLIC,
+                       "agg": "mean"}],
+        "analyses": [
+            {"type": "describe", "vars": ["systoliskt blodtryck"]},
+            {"type": "histogram", "var": "systoliskt blodtryck",
+             "bins": {"range": [80, 200], "width": 10}},
+            {"type": "completeness"}],
+    }
+
+
 #: Written against the synthetic vocabulary so the page's own example
-#: actually answers. Against configured nodes it would name that CDR's real
-#: concepts instead.
+#: actually answers.
 _EXAMPLE_SPEC = {
     "title": "Mätvärde per källa",
     "purpose": "statistics",

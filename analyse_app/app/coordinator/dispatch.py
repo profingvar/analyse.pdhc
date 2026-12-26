@@ -21,7 +21,7 @@ from app.transport.client import (
 )
 from app.version import VERSION
 
-from .merge import RunResult, combine
+from .merge import RunResult, SourceStatus, combine
 from .signing import sign
 
 
@@ -72,3 +72,42 @@ def run_distributed(spec: AnalysisSpec, endpoints: list[NodeEndpoint],
                    node_policies=policies, failures=failures,
                    snapshots={r.get("node_id", "?"): r.get("snapshot_at", "")
                               for r in runs if r.get("snapshot_at")})
+
+
+class ResultLeak(RuntimeError):
+    """The merged result held something that looks like an identifier."""
+
+
+def run_configured(config, spec: AnalysisSpec, *, project_id: str,
+                   sources: list[str] | None = None) -> RunResult:
+    """Run a spec on the nodes this deployment is configured with. The command
+    line and the web page both come through here, so they cannot differ.
+
+    A source in the spec without a node is reported, never silently dropped: a
+    spec that asks about five regions and runs against three must not look
+    like an answer about five.
+    """
+    from app.testing import scan_object
+    from app.transport.client import endpoints_from_config
+    from app.transport.envelope import secret_from_config
+
+    wanted = list(sources or spec.sources)
+    endpoints = [e for e in endpoints_from_config(config) if e.node_id in wanted]
+    missing = sorted(set(wanted) - {e.node_id for e in endpoints})
+    if not endpoints:
+        raise NoSourcesAnswered({m: "no configured node" for m in missing})
+    result = run_distributed(
+        spec, endpoints, secret_from_config(config), project_id=project_id,
+        timeout=float(config.get("ANALYSE_NODE_TIMEOUT") or DEFAULT_TIMEOUT))
+    for node_id in missing:
+        result.sources.append(SourceStatus(
+            source=node_id, ok=False,
+            reason="no endpoint configured for this source"))
+    if missing:
+        result.notes.append(
+            f"{len(missing)} source(s) in this spec have no configured "
+            f"endpoint and contributed nothing: {', '.join(missing)}.")
+    leaks = scan_object(result.to_json(), where="result")
+    if leaks:
+        raise ResultLeak(f"{len(leaks)} identifier-like values in the result")
+    return result

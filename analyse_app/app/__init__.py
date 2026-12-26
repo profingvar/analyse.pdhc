@@ -158,6 +158,8 @@ def create_app(config=None) -> Flask:
         "ANALYSE_TRANSPORT_SECRET",
         os.environ.get("ANALYSE_TRANSPORT_SECRET", ""))
     # Coordinator side: "<node_id>=<url>,..." or a mapping supplied by tests.
+    app.config.setdefault(
+        "ANALYSE_PROJECT_ID", os.environ.get("ANALYSE_PROJECT_ID", ""))
     if "ANALYSE_NODES" not in app.config:
         app.config["ANALYSE_NODES"] = os.environ.get("ANALYSE_NODES", "")
     # Node side: this node's own policy file and pinned cohort.

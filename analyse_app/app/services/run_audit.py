@@ -23,12 +23,14 @@ from app.extensions import db
 from app.privacy.disclosure import SUPPRESSED, DisclosurePolicy
 
 
-def _suppressed(n: int, policy: DisclosurePolicy):
+def _suppressed(n: int | str, policy: DisclosurePolicy):
+    if isinstance(n, str):             # already withheld by the merge: "<5"
+        return SUPPRESSED
     return SUPPRESSED if 0 < n < policy.k_min else n
 
 
 def record_run(*, user_guid: str | None, user_org_guids: list[str],
-               spec, sources: dict[str, int], policy: DisclosurePolicy,
+               spec, sources: dict[str, int | str], policy: DisclosurePolicy,
                session_id: str | None = None, response_status: int = 200,
                suppression_applied: bool = False,
                node_id: str | None = None,

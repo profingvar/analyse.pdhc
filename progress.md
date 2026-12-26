@@ -2595,3 +2595,10 @@ Deployed (app, node_cdr2, node_cdr3; rollback tag `:pretrend`). Each patient cou
 is drawn now (it never was). Suite 754. Checked live: describe/completeness across cdr2+cdr3. NOT checked live:
 a trend, since no node's policy permits over_time. Open: the web page cannot start a live run
 (`project=` should be `project_id=`, routes/analysis.py); see mirror.pdhc/newtask.txt 4.
+
+## 2026-12-26 — the web page can run a live joint analysis (NOT DEPLOYED)
+Operator approved opening cdr2 results to the page. Fixed: `project_id=`; page and command line share `run_configured`
+(names sources without a node, refuses identifier-like output); every live run is written to analyse_audit and is not
+shown if that fails (`record_run` had no caller); live example on systolic blood pressure. Needs
+`ANALYSE_PROJECT_ID=807-acceptance` in shared/.env (not a secret). Suite 762.
+Deploy AFTER cdr's `no_direct_read` guard. Checked live by command line: cdr3 50 patients; cdr2 withheld, too few.
