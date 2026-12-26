@@ -383,4 +383,4 @@
 
 - 2026-12-24 time trends count patients, not measurements: `analyse_app/app/engine/over_time.py` (one value per patient and period, `drop_exposed`, `unit`), `analyse_app/app/node/frame.py` (`series` names the patient), `analyse_app/app/coordinator/merge.py`, `analyse_app/app/routes/analysis.py` (the curve is drawn; it asked for a field the engine never produced), tests test_engine2, test_small_sources, test_frame, test_analysis_surface.
 
-- 2026-12-26: analyse_app/app/{__init__,cli_analyse}.py, app/coordinator/{__init__,dispatch}.py, app/routes/analysis.py, app/services/run_audit.py, app/templates/analysis_result.html, .env.example, tests/test_live_page.py (live web page; not deployed)
+- 2026-12-26: analyse_app/app/{__init__,cli_analyse}.py, app/coordinator/{__init__,dispatch}.py, app/routes/analysis.py, app/services/run_audit.py, app/templates/analysis_result.html, .env.example, tests/test_live_page.py (live web page; deployed)
