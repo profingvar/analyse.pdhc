@@ -52,6 +52,9 @@ def record_run(*, user_guid: str | None, user_org_guids: list[str],
             "purpose": spec.purpose.value,
             "linkage": spec.linkage.value,
             "title": spec.title,
+            "clinics": spec.clinics,
+            "period": (spec.period.model_dump(by_alias=True)
+                       if spec.period else None),
             "analyses": [a.type for a in spec.analyses],
             "sources": sorted(sources),
             # Per source, suppressed. An audit log is read by more people

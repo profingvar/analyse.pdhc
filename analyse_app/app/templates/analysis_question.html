@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ny fråga · analyse.pdhc</title>
+{% include "_analysis_style.html" %}
+</head>
+<body>
+<header>
+  <h1>Kvalitetsuppföljning</h1>
+  <span>{% if expert %}<a href="{{ url_for('analysis.workspace') }}">Skriv frågan som kod</a> · {% endif %}<a href="/auth/logout">Logga ut</a></span>
+</header>
+<main>
+  {% if error %}<div class="banner" role="alert">{{ error }}</div>{% endif %}
+  {% if not live %}
+    <div class="banner"><strong>Syntetiska data.</strong> Inga riktiga källor är
+      kopplade, så svaren räknas på påhittade patienter.</div>
+  {% endif %}
+  {% if c.silent %}
+    <div class="banner">Kunde inte läsa vad som finns i {{ c.silent|join(', ') }}.
+      Listorna kan därför vara ofullständiga.</div>
+  {% endif %}
+
+  {% if c.measures %}
+  <form class="card" method="post" action="{{ url_for('analysis.ask') }}">
+    <div class="field">
+      <label for="measure">Mätvärde</label>
+      <select id="measure" name="measure" required>
+        <option value="">Välj …</option>
+        {% for key, m in c.measures.items() %}
+          <option value="{{ key }}" {{ 'selected' if form.get('measure') == key }}>{{ m.name }} ({{ m.unit }})</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="clinic">Klinik</label>
+      <select id="clinic" name="clinic">
+        {% if c.unrestricted or c.clinics|length > 1 %}
+          <option value="all">{{ 'Alla kliniker' if c.unrestricted else 'Alla mina kliniker' }}</option>
+        {% endif %}
+        {% for key, name in c.clinics.items() %}
+          <option value="{{ key }}" {{ 'selected' if form.get('clinic') == key }}>{{ name }}</option>
+        {% endfor %}
+      </select>
+      <span class="muted">Patientens egen klinik när mätningen beställdes.</span>
+    </div>
+    <div class="field">
+      <label for="period">Period</label>
+      <select id="period" name="period">
+        {% for group, items in c.periods.items()|groupby('1.group') %}
+          {% if group %}<optgroup label="{{ group }}">{% endif %}
+          {% for key, p in items %}
+            <option value="{{ key }}" {{ 'selected' if form.get('period') == key }}>{{ p.label }}</option>
+          {% endfor %}
+          {% if group %}</optgroup>{% endif %}
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="agg">Om en patient har flera värden</label>
+      <select id="agg" name="agg">
+        {% for key, text in aggs.items() %}
+          <option value="{{ key }}" {{ 'selected' if form.get('agg') == key }}>{{ text }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <button type="submit">Visa svaret</button>
+  </form>
+  {% else %}
+    <div class="card">Det finns inga mätvärden att välja just nu.</div>
+  {% endif %}
+  <p class="muted">Du får bara siffror för grupper, aldrig för enskilda patienter.
+     Grupper med färre än fem patienter visas inte. Varje fråga loggas.</p>
+</main>
+</body>
+</html>

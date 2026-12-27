@@ -133,6 +133,19 @@ class IndexEvent(_Strict):
     observation: str = Field(min_length=1)
 
 
+class Period(_Strict):
+    """Whole calendar months, both ends included. No days: a narrow window and
+    a second one a day wider would single out the patients measured that day."""
+    from_: str = Field(alias="from", pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    to: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+
+    @model_validator(mode="after")
+    def _ordered(self):
+        if self.from_ > self.to:
+            raise ValueError("period: 'from' must not be after 'to'")
+        return self
+
+
 # ── variables ─────────────────────────────────────────────────────────
 
 class Variable(_Strict):
@@ -295,6 +308,10 @@ class AnalysisSpec(_Strict):
     linkage: Linkage = Linkage.shared_guid
     index_event: IndexEvent | None = None
     cohort: Cohort
+    #: Only measurements on patients of these care units (SSO GUIDs), and only
+    #: from this period. Applied at the node (app/node/selection.py).
+    clinics: list[str] | None = Field(default=None, min_length=1)
+    period: Period | None = None
     variables: list[Variable] = Field(default_factory=list)
     groups: list[Group] = Field(default_factory=list)
     analyses: list[Analysis] = Field(min_length=1)

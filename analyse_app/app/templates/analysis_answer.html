@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ spec.title }} · analyse.pdhc</title>
+{% include "_analysis_style.html" %}
+</head>
+<body>
+<header>
+  <h1>Kvalitetsuppföljning</h1>
+  <a href="{{ url_for('analysis.question') }}">← Ny fråga</a>
+</header>
+<main>
+  {% if mode == 'synthetic' %}
+    <div class="banner"><strong>Syntetiska data.</strong> Svaret är räknat på
+      påhittade patienter.</div>
+  {% endif %}
+
+  <div class="card">
+    <h2>{{ asked.measure }}</h2>
+    <p class="muted">{{ asked.clinic }} · {{ asked.period }} · {{ asked.agg }} · Enhet: {{ asked.unit }}</p>
+    {% if has_figure %}
+      <p class="answer">{{ blocks[0].sentence }}</p>
+    {% else %}
+      <p class="answer">Det går inte att visa någon siffra för det här valet.</p>
+      <p>Antingen saknas värden, eller så är patienterna för få (färre än {{ k_min }}).
+         Se vad varje källa svarade nedan. En längre period eller fler kliniker kan hjälpa.</p>
+    {% endif %}
+    {% if asked.units|length > 1 %}
+      <div class="banner"><strong>Olika enheter.</strong> Mätvärdet är registrerat
+        i {{ asked.units|join(', ') }}. Siffran räknar inte om mellan dem, så
+        kontrollera innan du använder den.</div>
+    {% endif %}
+  </div>
+
+  {% for b in blocks[1:] %}
+    <div class="card">
+      <h2>Så fördelar sig patienterna</h2>
+      {% if b.sentence %}<p>{{ b.sentence }}</p>{% endif %}
+      {% if b.svg %}{{ b.svg|safe }}{% endif %}
+      {% if b.table %}<details><summary>Visa som tabell</summary>{{ b.table|safe }}</details>{% endif %}
+    </div>
+  {% endfor %}
+
+  <div class="card">
+    <h2>Vad svaret bygger på</h2>
+    <table>
+      <tr><th>Källa</th><th>Svar</th></tr>
+      {% for s in outcome %}<tr><td>{{ s.source }}</td><td>{{ s.said }}</td></tr>{% endfor %}
+    </table>
+  </div>
+
+  <details class="card">
+    <summary>Tekniska uppgifter</summary>
+    {% if notes %}<ul>{% for n in notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+    <table>{% for k, v in provenance %}<tr><th>{{ k }}</th><td>{{ v }}</td></tr>{% endfor %}</table>
+  </details>
+</main>
+</body>
+</html>

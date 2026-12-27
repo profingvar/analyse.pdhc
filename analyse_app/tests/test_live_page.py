@@ -99,5 +99,5 @@ def test_a_small_source_is_withheld_in_page_and_log(app, client, monkeypatch):
 
 
 def test_the_live_example_names_the_configured_sources(live, client):
-    page = client.get("/analysis").get_data(as_text=True)
+    page = client.get("/analysis/expert").get_data(as_text=True)
     assert "Systoliskt" in page and "cdr1, cdr2" in page and "cdr3" not in page

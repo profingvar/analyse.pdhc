@@ -18,6 +18,15 @@ the clinical dashboard instead.
 Your session is re-checked with SSO on every action, so if you log out (or an
 admin revokes your session) access stops immediately.
 
+## Asking a question without code
+Open `/analysis`. Choose a measurement, a clinic and a period, and press **Visa svaret**.
+- **Clinic** is the patient's own care unit when the measurement was ordered, not who performed it.
+- Doctors, nurses and quality staff can choose only the units they are affiliated to. Researchers and
+  administrators can choose any, and can also write questions as code (`/analysis/expert`).
+- Only measurements with a unit are offered; yes/no answers are not.
+- No figure is shown for fewer than five patients, nor when a choice leaves out so few patients that
+  their values could be worked out by comparing two answers.
+
 ## Defining a cohort
 1. In **Define a cohort**, edit the filter (JSON). Common fields:
    - `cdr_ids`: which CDRs to search (empty = all configured).

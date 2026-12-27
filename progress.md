@@ -2602,3 +2602,11 @@ Operator approved opening cdr2 results to the page. Fixed: `project_id=`; page a
 shown if that fails (`record_run` had no caller); live example on systolic blood pressure. `ANALYSE_PROJECT_ID=807-acceptance` is set in shared/.env (not a secret). Suite 762.
 Checked in production: cdr3 50 patients; cdr2 withheld, too few. The check left one run in the log (user `...-deploy-check`).
 Not checked: a person using the page in a browser.
+
+## 2026-12-27 — question form: measurement, clinic, period (NOT deployed)
+`/analysis` is a form; the code page moved to `/analysis/expert` (researchers, admins). The spec has `clinics` and
+`period` (whole months), applied at the node (`app/node/selection.py`), which withholds a source when the choice leaves
+out 1 to 4 patients. Not covered: two narrow periods compared with each other. Care roles with the analysis phase get in,
+for their own units only. Needs cdr.pdhc's `_pdhc_patient_org=1` and `clinics` in the concept inventory: deploy the CDRs
+first, then app and nodes TOGETHER (an old node refuses the new spec fields). Suite 802, deliberate faults 15/15 caught.
+Check at deploy: tzdata in the image; that rows in cdr2/cdr3 carry patient_org_guid and its names resolve in SSO.

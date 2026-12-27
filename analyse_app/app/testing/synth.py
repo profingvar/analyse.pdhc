@@ -56,10 +56,14 @@ class _SynthReader:
         # reader has no ips to ask; it blocks nobody by construction.
         return {g for g in guids if g in self.blocked}
 
-    def read_observations(self, *, purpose, patient_guids, **kw):
+    def read_observations(self, *, purpose, patient_guids,
+                          with_clinic=False, **kw):
         self.asked_for = sorted(patient_guids)
         wanted = set(patient_guids)
-        return [r for r in self.rows if r["patient_guid"] in wanted]
+        # Like a real CDR, the clinic comes only when it is asked for.
+        return [r if with_clinic else
+                {k: v for k, v in r.items() if k != "clinic"}
+                for r in self.rows if r["patient_guid"] in wanted]
 
     def read_demographics(self, *, purpose, patient_guids, **kw):
         """The synthetic rows carry `demographics` inline; a real CDR serves
@@ -127,6 +131,7 @@ def build(*, nodes: int = 3, patients: int = 2000, seed: int = 0,
                     # string-parsing bug through.
                     "effective_at": (enrolled + timedelta(days=n * 7)
                                      ).isoformat() + "Z",
+                    "clinic": f"enhet-{i + 1}",
                     "meta": {"author_org": f"org-{i}"},
                     "demographics": {"sex": rnd.choice(["female", "male"])},
                 })

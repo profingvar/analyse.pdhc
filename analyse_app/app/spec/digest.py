@@ -34,7 +34,15 @@ def canonical_dict(spec: AnalysisSpec) -> dict[str, Any]:
     that states it agree — otherwise changing a default later would silently
     re-hash every stored spec.
     """
-    return spec.model_dump(mode="json", by_alias=True, exclude_none=False)
+    out = spec.model_dump(mode="json", by_alias=True, exclude_none=False)
+    # Added 2026-12-27. Left out when unset, or every hash stored before then
+    # would stop matching the question it stands for.
+    for added in ("clinics", "period"):
+        if out[added] is None:
+            del out[added]
+    if out.get("clinics"):
+        out["clinics"] = sorted(set(out["clinics"]))
+    return out
 
 
 def canonical_json(spec: AnalysisSpec) -> str:

@@ -384,3 +384,24 @@
 - 2026-12-24 time trends count patients, not measurements: `analyse_app/app/engine/over_time.py` (one value per patient and period, `drop_exposed`, `unit`), `analyse_app/app/node/frame.py` (`series` names the patient), `analyse_app/app/coordinator/merge.py`, `analyse_app/app/routes/analysis.py` (the curve is drawn; it asked for a field the engine never produced), tests test_engine2, test_small_sources, test_frame, test_analysis_surface.
 
 - 2026-12-26: analyse_app/app/{__init__,cli_analyse}.py, app/coordinator/{__init__,dispatch}.py, app/routes/analysis.py, app/services/run_audit.py, app/templates/analysis_result.html, .env.example, tests/test_live_page.py (live web page; deployed)
+
+2026-12-27 question form:
+- analyse_app/app/node/reader.py
+- analyse_app/app/node/runner.py
+- analyse_app/app/routes/analysis.py
+- analyse_app/app/routes/views.py
+- analyse_app/app/services/role_guards.py
+- analyse_app/app/services/run_audit.py
+- analyse_app/app/spec/digest.py
+- analyse_app/app/spec/models.py
+- analyse_app/app/templates/analysis_workspace.html
+- analyse_app/app/testing/synth.py
+- analyse_app/tests/test_live_page.py
+- docs/user_manual.md
+- progress.md
+- analyse_app/app/analyse/choices.py
+- analyse_app/app/node/selection.py
+- analyse_app/app/templates/_analysis_style.html
+- analyse_app/app/templates/analysis_answer.html
+- analyse_app/app/templates/analysis_question.html
+- analyse_app/tests/test_question_form.py

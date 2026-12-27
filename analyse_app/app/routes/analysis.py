@@ -32,13 +32,17 @@ provenance. A number whose origin is ambiguous is worse than no number.
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from typing import Any
 
 from flask import (
     Blueprint, Response, current_app, g, jsonify, render_template, request,
 )
 
-from app.services.role_guards import researcher_required
+from app.analyse import choices as ch
+from app.services.role_guards import (
+    follow_up_required, may_analyse_all, own_clinics, researcher_required,
+)
 from app.spec.models import AnalysisSpec
 from app.privacy.disclosure import SUPPRESSED
 from app.ui import charts, recipes, sentences
@@ -336,7 +340,91 @@ def _render_result(result, mode: str, lang: str,
     }
 
 
+# ── the question form ─────────────────────────────────────────────────
+
+def _choices() -> ch.Choices:
+    own = None if may_analyse_all() else own_clinics()
+    if _can_run_live():
+        return ch.load(current_app.config, _live_sources(), own)
+    now = datetime.now()
+    return ch.Choices(
+        measures={SYNTH_CONCEPT: {"name": "Påhittat mätvärde", "unit": "L",
+                                  "units": ["L"]}},
+        clinics=(own if own is not None else
+                 {f"enhet-{i + 1}": f"Enhet {i + 1}"
+                  for i in range(SYNTH_NODES)}),
+        periods=ch.periods(now.year - 1, now), unrestricted=own is None)
+
+
+def _form_page(choices, form=None, error=None, status=200):
+    return render_template(
+        "analysis_question.html", c=choices, form=form or {}, error=error,
+        aggs=ch.AGGS, live=_can_run_live(), expert=may_analyse_all()), status
+
+
 @bp.get("")
+@follow_up_required
+def question():
+    return _form_page(_choices())
+
+
+def _outcome(result, k_min: int) -> list[dict[str, str]]:
+    """What each source did, in words a reader can act on."""
+    out = []
+    for s in result.sources:
+        if not s.ok:
+            said = "svarade inte och ingår inte"
+        elif s.n_patients == "withheld":
+            said = ("ingår inte: urvalet utelämnar så få patienter att deras "
+                    "värden skulle gå att räkna ut")
+        elif isinstance(s.n_patients, str):
+            said = f"färre än {k_min} patienter"
+        elif s.n_patients == 0:
+            said = "inga värden för det här valet"
+        else:
+            said = f"{s.n_patients} patienter"
+        out.append({"source": s.source, "said": said})
+    return out
+
+
+@bp.post("/ask")
+@follow_up_required
+def ask():
+    choices = _choices()
+    sources = (_live_sources() if _can_run_live()
+               else [f"cdr{i + 1}" for i in range(SYNTH_NODES)])
+    try:
+        raw, asked = ch.build(request.form, choices, sources)
+    except ch.BadChoice as e:
+        return _form_page(choices, request.form, str(e), 400)
+    try:
+        spec = AnalysisSpec.model_validate(raw)
+        result, mode = _run(spec)
+        # The intervals of the chart come from the mean and spread just
+        # published, so a chart needs a second question. Both are logged.
+        pooled = (result.results[0].get("pooled") or {}) if result.results else {}
+        bins = (None if pooled.get("suppressed")
+                else ch.bins_for(pooled.get("mean"), pooled.get("sd")))
+        if bins:
+            raw["analyses"].append({"type": "histogram", "bins": bins,
+                                    "var": asked["measure"]})
+            spec = AnalysisSpec.model_validate(raw)
+            result, mode = _run(spec)
+    except Exception:                                # noqa: BLE001
+        current_app.logger.exception("question form run failed")
+        return _form_page(choices, request.form,
+                          "Analysen kunde inte köras just nu. Inget resultat "
+                          "visas. Försök igen om en stund.", 502)
+    payload = _render_result(result, mode, "sv", spec)
+    k_min = result.provenance.get("k_min_applied") or 5
+    pooled = (result.results[0].get("pooled") or {}) if result.results else {}
+    return render_template(
+        "analysis_answer.html", spec=spec, asked=asked, form=request.form,
+        k_min=k_min, outcome=_outcome(result, k_min),
+        has_figure=isinstance(pooled.get("mean"), (int, float)), **payload)
+
+
+@bp.get("/expert")
 @researcher_required
 def workspace():
     live = _can_run_live()

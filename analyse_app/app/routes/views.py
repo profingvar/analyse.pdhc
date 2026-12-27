@@ -13,9 +13,10 @@ the landing route is the group workspace.
 """
 from __future__ import annotations
 
-from flask import Blueprint, render_template
+from flask import Blueprint, redirect, render_template, url_for
 
 from app.services.audit import audit_read
+from app.services.role_guards import may_analyse_all, own_clinics
 
 
 bp = Blueprint("views", __name__)
@@ -55,6 +56,9 @@ COHORT_STARTERS = [
 def landing():
     # #663: the cohort/group workspace is the landing view. It was briefly the
     # org-scoped patient list (#578); that belongs to dashboard.pdhc now.
+    # Care staff cannot use anything on it, so they start at the question form.
+    if not may_analyse_all() and own_clinics():
+        return redirect(url_for("analysis.question"))
     return render_template("researcher_workspace.html",
                            starters=COHORT_STARTERS)
 

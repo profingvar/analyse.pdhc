@@ -41,6 +41,7 @@ from app.privacy.disclosure import DisclosurePolicy
 from app.spec import AnalysisSpec
 
 from . import cohort_criteria
+from .selection import WITHHELD, select
 from .policy import NodePolicy, PolicyError
 from .reader import ConsentUnavailable, NodeReader
 
@@ -54,7 +55,7 @@ class NodeRun:
     """What a node returns: partials, and an account of what it excluded."""
     node_id: str
     partials: list[dict[str, Any]] = field(default_factory=list)
-    n_patients: int = 0
+    n_patients: int | str = 0        # WITHHELD when the count would tell
     excluded: dict[str, int] = field(default_factory=dict)
     may_pool: bool = True
     notes: list[str] = field(default_factory=list)
@@ -110,7 +111,8 @@ def run_spec(spec: AnalysisSpec, policy: NodePolicy, reader: NodeReader, *,
     # 4 — read, purpose declared so the consent join runs; 503 propagates
     rows = reader.read_observations(
         purpose=spec.purpose.value, patient_guids=eligible,
-        research_projects=research_projects)
+        research_projects=research_projects,
+        with_clinic=spec.clinics is not None)
 
     # The CDR returned fewer patients than were asked for. WHY it did is not
     # knowable from here, and the key says so rather than guessing.
@@ -137,6 +139,21 @@ def run_spec(spec: AnalysisSpec, policy: NodePolicy, reader: NodeReader, *,
     not_returned = len(set(eligible) - seen)
     if not_returned:
         run.excluded["not_returned"] = not_returned
+
+    # 4c — the chosen clinics and period. Here, while a row still has its date.
+    had_rows = bool(rows)
+    rows, safe = select(rows, spec, disclosure)
+    if not safe:
+        run.n_patients = WITHHELD
+        run.notes.append(
+            "The chosen clinics or period leave out so few patients that "
+            "their values could be worked out by comparing with a wider "
+            "question, so this source gives no figure.")
+        return run
+    if had_rows and not rows:
+        run.notes.append("This source has no such measurement for the chosen "
+                         "clinics and period.")
+        return run
 
     # 5a — COARSEN. #824: this step was in the docstring above and in no
     # code. Rows arrive from the CDR carrying `effectiveDateTime`, a raw

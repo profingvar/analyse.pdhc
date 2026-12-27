@@ -150,6 +150,10 @@ CONCEPT_SYSTEM = "urn:pdhc:concept"
 _CONCEPT_SYSTEMS = (CONCEPT_SYSTEM, "https://plan.pdhc.se/api/v1/concepts")
 
 
+#: cdr.pdhc's tag for the patient's care unit.
+PATIENT_ORG_TAG = "urn:pdhc:patient-org-guid"
+
+
 class ReadError(RuntimeError):
     pass
 
@@ -202,6 +206,7 @@ class NodeReader:
     def read_observations(self, *, purpose: str, patient_guids: Iterable[str],
                           concepts: Iterable[str] = (),
                           research_projects: Iterable[str] = (),
+                          with_clinic: bool = False,
                           ) -> list[dict[str, Any]]:
         """Fetch observations for a cohort, consent-filtered by the CDR.
 
@@ -214,6 +219,8 @@ class NodeReader:
         Omitting `concepts` reads every concept for the cohort, which is a
         wider read than a spec needs. Callers that know their concepts should
         pass them.
+
+        `with_clinic` asks for the patient's care unit on every row.
         """
         guids = sorted({g for g in patient_guids if g})
         if not guids:
@@ -228,7 +235,7 @@ class NodeReader:
 
         def _one(item):
             batch, code = item
-            return self._read_batch(batch, code, headers)
+            return self._read_batch(batch, code, headers, with_clinic)
 
         rows: list[dict[str, Any]] = []
         with ThreadPoolExecutor(
@@ -322,7 +329,8 @@ class NodeReader:
         return body
 
     def _read_batch(self, batch: list[str], code: str | None,
-                    headers: dict[str, str]) -> list[dict[str, Any]]:
+                    headers: dict[str, str],
+                    with_clinic: bool = False) -> list[dict[str, Any]]:
         """Read one (patient batch x concept), SPLITTING on truncation.
 
         cdr has no offset parameter and `Bundle.total` reports the page size,
@@ -342,7 +350,7 @@ class NodeReader:
         fraction of one patient's rows reads exactly like a real one.
         """
         try:
-            return self._rows(self._search(batch, code, headers),
+            return self._rows(self._search(batch, code, headers, with_clinic),
                               allowed=set(batch))
         except TruncatedRead:
             if len(batch) <= 1:
@@ -350,15 +358,18 @@ class NodeReader:
             mid = len(batch) // 2
             out: list[dict[str, Any]] = []
             for half in (batch[:mid], batch[mid:]):
-                out.extend(self._read_batch(half, code, headers))
+                out.extend(self._read_batch(half, code, headers, with_clinic))
             return out
 
     def _search(self, patient_guids: list[str], code: str | None,
-                headers: dict[str, str]) -> dict[str, Any]:
+                headers: dict[str, str],
+                with_clinic: bool = False) -> dict[str, Any]:
         params: dict[str, Any] = {
             "patient": ",".join(patient_guids),
             "_count": MAX_COUNT,
         }
+        if with_clinic:
+            params["_pdhc_patient_org"] = "1"
         if code:
             params["code"] = f"{CONCEPT_SYSTEM}|{code}"
         try:
@@ -431,6 +442,9 @@ class NodeReader:
                 # reach an allowlist that was written to keep dates out.
                 "effective_at": _effective_at(res),
             }
+            clinic = _clinic_of(res)
+            if clinic:
+                row["clinic"] = clinic
             org = _performer_org(res)
             if org:
                 row["meta"] = {"author_org": org}
@@ -601,6 +615,14 @@ def _effective_at(res: dict) -> str | None:
     # `issued` is when the CDR received it, not when it happened. Used only as
     # a last resort and worth knowing when a day_offset looks shifted.
     return res.get("issued") or None
+
+
+def _clinic_of(res: dict) -> str | None:
+    """The patient's care unit, as the CDR states it when asked."""
+    for tag in (res.get("meta") or {}).get("tag") or []:
+        if isinstance(tag, dict) and tag.get("system") == PATIENT_ORG_TAG:
+            return tag.get("code") or None
+    return None
 
 
 def _performer_org(res: dict) -> str | None:

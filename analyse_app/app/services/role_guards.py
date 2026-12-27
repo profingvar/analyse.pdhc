@@ -53,6 +53,37 @@ def _is_admin() -> bool:
     return bool(getattr(blob, "is_su_admin", False)) or "admin" in _roles()
 
 
+#: Roles that follow up quality at their own units. SSO gives each of them the
+#: analysis phase ("Doctor + Nurse also hold Analysis for local QA").
+FOLLOW_UP_ROLES = frozenset({
+    "doctor", "nurse", "quality_registry_reporter", "local_quality_assured",
+    "other_analysis"})
+
+
+def may_analyse_all() -> bool:
+    return _is_admin() or "researcher" in _roles()
+
+
+def own_clinics() -> dict[str, str]:
+    """{care unit GUID: name} where the caller holds a follow-up role."""
+    blob = getattr(g, "access_blob", None)
+    affs = blob.get("affiliations") if isinstance(blob, dict) else None
+    return {a["care_unit_guid"]: a.get("care_unit_name") or ""
+            for a in affs or []
+            if a.get("care_unit_guid")
+            and str(a.get("role") or "").lower() in FOLLOW_UP_ROLES}
+
+
+def follow_up_required(fn):
+    """Researchers and administrators, and care staff for their own units."""
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        if may_analyse_all() or own_clinics():
+            return fn(*args, **kwargs)
+        abort(403, description="no role that may follow up quality")
+    return wrapper
+
+
 def nurse_required(fn):
     @wraps(fn)
     def wrapper(*args, **kwargs):
