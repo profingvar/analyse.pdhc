@@ -129,6 +129,10 @@ import json as _json
 import re as _re
 from datetime import datetime as _dt
 
+#: DEBT-35: these tests drive a legacy row-level endpoint that now returns 410.
+LEGACY_ROW_LEVEL_DISABLED = pytest.mark.skip(
+    reason="DEBT-35 (2026-12-29): legacy row-level endpoint disabled (410); it bypassed k=5 suppression. Rebuild on the federated k=5 engine.")
+
 _REF = _re.compile(r"^[A-Za-z]+/[^/:\s]+(/_history/[^/:\s]+)?$")
 
 
@@ -216,6 +220,7 @@ def test_too_many_references_fall_back_to_the_summary():
     assert len(ev["entity"]) == 2
 
 
+@LEGACY_ROW_LEVEL_DISABLED
 def test_export_writes_one_disclosure_per_patient_in_the_file(members):
     app = _app()
     sent = []
@@ -249,6 +254,7 @@ def test_export_writes_one_disclosure_per_patient_in_the_file(members):
         assert rec.payload_snapshot["sha256"] == detail["sha256"]["valueString"]
 
 
+@LEGACY_ROW_LEVEL_DISABLED
 def test_duplicate_200_counts_as_sent(members):
     app = _app()
     _export(app, lambda *a, **k: _Resp(200, {"id": "existing"}))
@@ -257,6 +263,7 @@ def test_duplicate_200_counts_as_sent(members):
 
 @pytest.mark.parametrize("status,name", [(401, "http_401"), (403, "http_403"),
                                          (503, "http_503")])
+@LEGACY_ROW_LEVEL_DISABLED
 def test_retryable_refusal_keeps_rows_pending_with_the_name(members, status, name):
     app = _app()
     r, _ = _export(app, lambda *a, **k: _Resp(status, {}))
@@ -265,6 +272,7 @@ def test_retryable_refusal_keeps_rows_pending_with_the_name(members, status, nam
     assert {(s, a, e) for _, s, a, e, *_ in rows} == {("pending", 1, name)}
 
 
+@LEGACY_ROW_LEVEL_DISABLED
 def test_400_is_terminal_rejected_and_not_resent(members):
     app = _app()
     r, _ = _export(app, lambda *a, **k: _Resp(400, {"error": "bad_profile"}))
@@ -279,6 +287,7 @@ def test_400_is_terminal_rejected_and_not_resent(members):
     assert calls == [] and "sent=0" in res.output
 
 
+@LEGACY_ROW_LEVEL_DISABLED
 def test_not_configured_is_named_and_export_still_succeeds(members):
     app = _app(RECORD_BASE_URL="")
     called = []
@@ -289,6 +298,7 @@ def test_not_configured_is_named_and_export_still_succeeds(members):
     assert errs == {"record_not_configured: RECORD_BASE_URL unset"}
 
 
+@LEGACY_ROW_LEVEL_DISABLED
 def test_missing_key_is_named(members):
     app = _app(RECORD_DISCLOSURE_KEY="")
     _export(app, lambda *a, **k: _Resp(201))
@@ -296,6 +306,7 @@ def test_missing_key_is_named(members):
         "record_not_configured: RECORD_DISCLOSURE_KEY unset"}
 
 
+@LEGACY_ROW_LEVEL_DISABLED
 def test_transport_error_never_fails_the_export(members):
     app = _app()
 
@@ -309,6 +320,7 @@ def test_transport_error_never_fails_the_export(members):
     assert rows[0][3] == "transport_error: ConnectionError"
 
 
+@LEGACY_ROW_LEVEL_DISABLED
 def test_rolled_back_receipt_leaves_no_outbox_row(members, monkeypatch):
     """Same transaction: if the receipt's commit fails, no disclosure row
     survives either (and the export still completes)."""
@@ -331,6 +343,7 @@ def test_rolled_back_receipt_leaves_no_outbox_row(members, monkeypatch):
             route="research_export").count() == 0
 
 
+@LEGACY_ROW_LEVEL_DISABLED
 def test_client_disconnect_still_reports_what_left(members):
     """A stream closed early still writes the receipt + disclosures."""
     app = _app()
@@ -366,6 +379,7 @@ def _timed_export(app, delay):
     return r, elapsed
 
 
+@LEGACY_ROW_LEVEL_DISABLED
 def test_slow_record_does_not_hold_the_export(members):
     app = _app(DISCLOSURE_SEND_MODE="thread")
     r, elapsed = _timed_export(app, 0.6)
@@ -374,6 +388,7 @@ def test_slow_record_does_not_hold_the_export(members):
     assert {s for _, s, *_ in _rows(app)} == {"sent"}
 
 
+@LEGACY_ROW_LEVEL_DISABLED
 def test_control_blocking_send_would_fail_the_check_above(members):
     """Control: the same export with the send made blocking (inline) takes
     two sends x 0.6 s, so `elapsed < 0.5` above discriminates."""
@@ -382,6 +397,7 @@ def test_control_blocking_send_would_fail_the_check_above(members):
     assert elapsed >= 1.0, elapsed
 
 
+@LEGACY_ROW_LEVEL_DISABLED
 def test_control_send_without_the_guard_breaks_the_export(members, monkeypatch):
     """Control: if a send failure propagated (a blocking, unguarded send), the
     transport-error test above would fail — the export dies."""
@@ -401,6 +417,7 @@ def test_control_send_without_the_guard_breaks_the_export(members, monkeypatch):
 
 # --- CLI: send + backfill ----------------------------------------------------
 
+@LEGACY_ROW_LEVEL_DISABLED
 def test_cli_sends_pending_and_is_idempotent(members):
     app = _app(DISCLOSURE_SEND_MODE="off")
     _export(app, lambda *a, **k: _Resp(201))
@@ -417,6 +434,7 @@ def test_cli_sends_pending_and_is_idempotent(members):
         assert "sent=0" in again.output
 
 
+@LEGACY_ROW_LEVEL_DISABLED
 def test_cli_failure_exits_nonzero_and_names_the_error(members):
     app = _app(DISCLOSURE_SEND_MODE="off", RECORD_BASE_URL="")
     _export(app, None)

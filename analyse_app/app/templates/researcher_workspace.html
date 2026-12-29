@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Researcher workspace · analyse.pdhc</title>
 <style>
+  /* a11y (QC batch 2): readable base size, visible keyboard focus */
+  html { font-size:15px; }
+  :focus-visible { outline:3px solid #2a6ebb; outline-offset:2px; }
   :root { --border:#d9dde3; --card-bg:#fff; --primary:#2a6ebb; --muted:#667;
           --ok:#1d7a46; --warn:#9a6700; --bad:#b3261e; --ink:#1a1d21; }
   * { box-sizing:border-box; }
@@ -103,6 +106,7 @@
       <code>sex</code>, <code>region</code>), <code>conditions</code>,
       <code>medications</code>, <code>type_canonical</code>. An empty
       <code>cdr_ids</code> means every source.</p>
+    <label for="filter">Cohort predicate (JSON)</label>
     <textarea id="filter">{
   "cdr_ids": [],
   "demographics": { "age_min": 40, "age_max": 70 },

@@ -28,6 +28,7 @@ Rule 24: non-admin users are org-scoped to their affiliation care-units
 from __future__ import annotations
 
 import hashlib
+import hmac
 from types import SimpleNamespace
 from typing import Optional
 
@@ -226,8 +227,13 @@ def _service_key_outcome(app):
     cfg_var = KNOWN_SERVICES.get(source)
     if not cfg_var:
         return False
-    expected = app.config.get(cfg_var, "")
-    if not expected or key != expected:
+    expected = str(app.config.get(cfg_var) or "").strip()
+    # Fail closed on an unset key, and compare in constant time so the
+    # response time does not leak how much of a guessed key was right
+    # (DEBT-34).
+    if not expected:
+        return False
+    if not hmac.compare_digest(key.encode("utf-8"), expected.encode("utf-8")):
         return False
     g.source_service = source
     return True
@@ -274,7 +280,7 @@ def install_request_loader(app):
         if sk is False:
             from flask import jsonify
             return jsonify({"error": "Invalid service credentials"}), 403
-        mode = app.config.get("AUTH_MODE", "off")
+        mode = app.config.get("AUTH_MODE", "sso")
         if mode == "off":
             g.access_blob = _DEV_BLOB
             g.current_user = _blob_to_user(_DEV_BLOB)

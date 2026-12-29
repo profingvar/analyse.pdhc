@@ -1,6 +1,31 @@
+# Build context is this directory (compose `build: .`). Everything matched here
+# stays OUT of the image (DEBT-32 / INV-12).
+#
+# Secrets and their backups. The release dir on the server has held
+# `.env.replaced-by-shared-<ts>` and `docker-compose.yml.bak_*`; the old
+# ignore list matched only `.env`, so those were copied into every image.
+# Configuration reaches the container through compose `env_file`, never COPY.
 .env
+.env.*
+*.env
+.env.bak*
+*.pre*
+*.bak*
+*.orig
+**/.env
+**/.env.*
+**/*.bak*
+**/*.pre*
+
+# Not needed at runtime.
+tests/
 .venv/
 __pycache__/
+**/__pycache__/
 *.pyc
 .pytest_cache/
-tests/
+.git/
+.gitignore
+.dockerignore
+docker-compose*.yml
+deploy/

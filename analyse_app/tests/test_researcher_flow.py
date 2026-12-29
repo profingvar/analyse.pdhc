@@ -16,6 +16,10 @@ import pytest
 
 from tests.conftest import make_app
 
+#: DEBT-35: these tests drive a legacy row-level endpoint that now returns 410.
+LEGACY_ROW_LEVEL_DISABLED = pytest.mark.skip(
+    reason="DEBT-35 (2026-12-29): legacy row-level endpoint disabled (410); it bypassed k=5 suppression. Rebuild on the federated k=5 engine.")
+
 
 @pytest.fixture
 def app():
@@ -134,6 +138,7 @@ def test_cohort_histogram_merges_two_cdrs(client, ips_patients):
     assert sum(b["count"] for b in body["buckets"]) == 180
 
 
+@LEGACY_ROW_LEVEL_DISABLED
 def test_cohort_export_csv_has_expected_header(client):
     routes_define = [(lambda m, u, p, j: "/api/v1/fhir/Patient" in u,
                       {"entry": [{"resource": _mk_patient("p1")},
@@ -159,6 +164,7 @@ def test_cohort_export_csv_has_expected_header(client):
         and "sim_run_id" in header
 
 
+@LEGACY_ROW_LEVEL_DISABLED
 def test_scatter_truncates_above_cap(client, ips_patients):
     members = [f"pat-{i}" for i in range(200)]
     ips_patients(set(members))  # scatter pairs members only

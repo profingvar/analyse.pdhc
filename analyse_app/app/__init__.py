@@ -15,6 +15,7 @@ import logging
 import re
 
 from flask import Flask
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from app.eps_env import eps_env
 from app.extensions import db, migrate
@@ -47,18 +48,78 @@ def _parse_cdr_endpoints(raw_env: str) -> list[dict]:
     return out
 
 
+#: SECRET_KEY values that are templates or dev fallbacks, never real keys.
+PLACEHOLDER_SECRET_KEYS = frozenset({
+    "", "dev", "development", "change-me", "changeme", "change_me",
+    "<generate>", "generate", "secret", "secret-key", "secret_key",
+    "test", "test-secret", "please-change", "replace-me", "xxx",
+})
+
+#: A real key is generated with secrets.token_urlsafe(48) (64 chars).
+MIN_SECRET_KEY_LENGTH = 16
+
+
+def _is_dev_or_test(app: Flask) -> bool:
+    """True only for an explicit test run or an explicit local dev run.
+
+    Production is the default: nothing has to be set to be safe, and
+    something has to be set deliberately to be unsafe (INV-04, DEBT-34)."""
+    if app.config.get("TESTING"):
+        return True
+    return os.environ.get("ANALYSE_ENV", "").strip().lower() == "development"
+
+
+def _enforce_boot_guards(app: Flask) -> None:
+    """Fail closed at boot (INV-04 / DEBT-34).
+
+    Outside tests and ANALYSE_ENV=development the service refuses to start
+    with AUTH_MODE other than ``sso`` (``off`` loads a dev SU blob for every
+    request) or with an empty/placeholder/short SECRET_KEY (anyone could
+    forge the session cookie that carries the SSO token)."""
+    if _is_dev_or_test(app):
+        return
+    mode = str(app.config.get("AUTH_MODE") or "").strip().lower()
+    if mode != "sso":
+        raise RuntimeError(
+            f"AUTH_MODE={mode or '<empty>'!s} refused: production requires "
+            "AUTH_MODE=sso. AUTH_MODE=off is for local dev only; set "
+            "ANALYSE_ENV=development to use it on a workstation.")
+    key = str(app.config.get("SECRET_KEY") or "").strip()
+    if key.lower() in PLACEHOLDER_SECRET_KEYS \
+            or len(key) < MIN_SECRET_KEY_LENGTH:
+        raise RuntimeError(
+            "SECRET_KEY refused: empty, a placeholder, or shorter than "
+            f"{MIN_SECRET_KEY_LENGTH} characters. Generate one with "
+            "python3 -c 'import secrets; print(secrets.token_urlsafe(48))'.")
+
+
 def create_app(config=None) -> Flask:
     app = Flask(__name__)
 
     app.config.from_mapping(
+        # No "dev" fallback: an unset key stays empty and the boot guard
+        # refuses it outside dev/test (DEBT-34).
         SECRET_KEY=os.environ.get("SECRET_KEY")
         or os.environ.get("FLASK_SECRET_KEY")
-        or "dev",
+        or "",
         DATABASE_URL=os.environ.get("DATABASE_URL", ""),
-        AUTH_MODE=os.environ.get("AUTH_MODE", "off"),
+        # Fail closed: an unset AUTH_MODE means sso, never off (INV-04).
+        AUTH_MODE=os.environ.get("AUTH_MODE", "").strip() or "sso",
     )
     if config:
         app.config.update(config)
+    _enforce_boot_guards(app)
+    if not app.config.get("SECRET_KEY"):
+        # Dev/test only (the guard above refused this otherwise): a random
+        # per-process key, so sessions work but nothing predictable signs them.
+        import secrets
+        app.config["SECRET_KEY"] = secrets.token_urlsafe(32)
+
+    # nginx terminates TLS and proxies to gunicorn (one hop). Trust exactly
+    # one X-Forwarded-For/-Proto/-Host so url_for(_external=True), the SSO
+    # callback and same-origin checks see https://analyse.pdhc.se, not the
+    # loopback address (DEBT-34).
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
     app.config["SQLALCHEMY_DATABASE_URI"] = (
         app.config.get("DATABASE_URL") or "sqlite:///:memory:"
@@ -83,7 +144,7 @@ def create_app(config=None) -> Flask:
     _cookie_secure = os.environ.get("SESSION_COOKIE_SECURE", "").strip()
     app.config["SESSION_COOKIE_SECURE"] = (
         _cookie_secure.lower() in ("1", "true", "yes") if _cookie_secure
-        else app.config.get("AUTH_MODE", "off") != "off")
+        else app.config.get("AUTH_MODE", "sso") != "off")
     app.config["SESSION_COOKIE_HTTPONLY"] = True
     # 'Lax', NOT 'Strict', and load-bearing: SSO login finishes with a
     # top-level GET redirect from sso.pdhc.se back to this service's

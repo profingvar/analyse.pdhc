@@ -1,5 +1,17 @@
 # analyse.pdhc compose — group/population + federated-events engine.
-# Loopback-only deploy: both containers publish on 127.0.0.1 ONLY.
+# Loopback-only deploy: every container publishes on 127.0.0.1 ONLY.
+#
+# INV-12 / DEBT-33 (2026-12-29): this file now matches the compose that runs
+# on the Mac mini (release dir, read 2026-12-29), including the federated
+# nodes, which until now existed only on the server. No value in this file is
+# a secret: POSTGRES_PASSWORD and every key come from .env (shared/.env on
+# the server, symlinked into the release dir) and compose refuses to start
+# if POSTGRES_PASSWORD is unset, rather than starting with an empty one.
+#
+# Server-specific paths have the server's values as defaults, so the live
+# deploy needs no new variables:
+#   ANALYSE_SHARED_DIR       node env files (node_cdrN.env)
+#   ANALYSE_NODE_CONFIG_DIR  node policy dir, mounted read-only at /app/shared
 services:
   db:
     image: postgres:16
@@ -7,7 +19,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}"
       POSTGRES_DB: ${POSTGRES_DB}
     ports:
       - "127.0.0.1:${DB_PORT:-9111}:5432"
@@ -27,9 +39,81 @@ services:
     environment:
       # +psycopg2 is explicit on purpose: a bare postgresql:// lets the
       # installed SQLAlchemy pick the driver, and 2.1 changed that pick.
-      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      DATABASE_URL: "postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB}"
     ports:
       - "127.0.0.1:${APP_PORT:-9110}:9110"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # ── #807 / ADR-0005: one node per CDR, same image, role by config ────────
+  # cdr_6 holds 0 rows. #806: do not stand nodes over empty databases to make
+  # this go green. Port 9115 (cdr_6) stays reserved.
+  # #842 (2026-11-20): cdr1 node, port 9112 (reserved by #807). Same shape as
+  # node_cdr2; its policy/cohort pin it to the 51 Hackathon_klin1 patients.
+  # Observed 2026-12-29: analyse_node_cdr1 is defined on the server but was
+  # not running (cdr2 and cdr3 were). Name services explicitly when bringing
+  # the stack up if cdr1 should stay down.
+  node_cdr1:
+    build: .
+    container_name: analyse_node_cdr1
+    restart: unless-stopped
+    env_file:
+      - .env
+      - ${ANALYSE_SHARED_DIR:-/usr/local/www/analyse.pdhc/shared}/node_cdr1.env
+    environment:
+      DATABASE_URL: "postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB}"
+    volumes:
+      # /Users/miserver is the ONLY path Colima mounts into its VM.
+      - ${ANALYSE_NODE_CONFIG_DIR:-/Users/miserver/analyse_node_config}:/app/shared:ro
+    ports:
+      - "127.0.0.1:9112:9110"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  node_cdr2:
+    build: .
+    container_name: analyse_node_cdr2
+    restart: unless-stopped
+    env_file:
+      # compose resolves a RELATIVE env_file against the compose dir as
+      # given; that dir is `current`, a symlink, so ../.. lands in
+      # /usr/local/www rather than analyse.pdhc. Absolute below.
+      - .env                                  # shared secrets live here
+      - ${ANALYSE_SHARED_DIR:-/usr/local/www/analyse.pdhc/shared}/node_cdr2.env   # role, policy, cohort
+    environment:
+      DATABASE_URL: "postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB}"
+    volumes:
+      # Read-only on purpose: a node must not be able to rewrite the policy
+      # that constrains it. /app/shared does not otherwise exist — the image
+      # is built from the release dir and mounts nothing.
+      # /Users/miserver is the ONLY path Colima mounts into its VM. A
+      # bind from /usr/local/www resolves to an empty dir the VM
+      # auto-creates: containers start fine and fail at request time.
+      - ${ANALYSE_NODE_CONFIG_DIR:-/Users/miserver/analyse_node_config}:/app/shared:ro
+    ports:
+      - "127.0.0.1:9113:9110"                 # container always listens on 9110
+    depends_on:
+      db:
+        condition: service_healthy
+
+  node_cdr3:
+    build: .
+    container_name: analyse_node_cdr3
+    restart: unless-stopped
+    env_file:
+      - .env
+      - ${ANALYSE_SHARED_DIR:-/usr/local/www/analyse.pdhc/shared}/node_cdr3.env
+    environment:
+      DATABASE_URL: "postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB}"
+    volumes:
+      # /Users/miserver is the ONLY path Colima mounts into its VM. A
+      # bind from /usr/local/www resolves to an empty dir the VM
+      # auto-creates: containers start fine and fail at request time.
+      - ${ANALYSE_NODE_CONFIG_DIR:-/Users/miserver/analyse_node_config}:/app/shared:ro
+    ports:
+      - "127.0.0.1:9114:9110"
     depends_on:
       db:
         condition: service_healthy

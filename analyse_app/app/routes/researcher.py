@@ -9,12 +9,22 @@ against the federation. Resolution stages:
   3. ``GET  /api/cohort/<id>/variable/<canonical>/histogram``
                                   — federated $stats merge.
   4. ``GET  /api/cohort/<id>/variable/<canonical>/boxplot?group_by=...``
-                                  — stratified summary stats.
-  5. ``GET  /api/cohort/<id>/scatter?x=&y=&max=`` — paired points.
+                                  — DISABLED (410), DEBT-35.
+  5. ``GET  /api/cohort/<id>/scatter?x=&y=&max=`` — DISABLED (410), DEBT-35.
   6. ``GET  /api/cohort/<id>/trend?canonical=&window=`` — time-trend
                                   with IQR bands.
-  7. ``GET  /api/cohort/<id>/export?format=csv&variables=`` — streamed
-                                  CSV with sim_run_id column when synthetic.
+  7. ``GET  /api/cohort/<id>/export?format=csv&variables=`` — DISABLED
+                                  (410), DEBT-35.
+
+DEBT-35 (Martin, 2026-12-29): boxplot, scatter and export return row-level
+values (per-patient points, raw CSV rows, min/max of groups of any size) and
+so bypass the k=5 small-cell suppression the federated engine applies. They
+are disabled, not repaired; what is needed will be rebuilt on the federated
+k=5 engine (``/analysis``). Their bodies are left in place, unreachable, as
+reference for that rebuild.
+
+Cohorts are owner-scoped: a caller sees and reads only cohorts whose
+``owner_label`` is their own; an SU admin sees all.
 """
 from __future__ import annotations
 
@@ -27,6 +37,8 @@ import uuid
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Any
+
+from functools import wraps
 
 from flask import (
     Blueprint, Response, abort, current_app, g, jsonify, request, stream_with_context,
@@ -51,6 +63,24 @@ from app import disclosure as _disclosure
 
 
 bp = Blueprint("researcher_api", __name__, url_prefix="/api")
+
+
+def legacy_row_level_disabled(view):
+    """DEBT-35: refuse a legacy row-level endpoint with 410 Gone.
+
+    Outermost decorator on purpose: nothing behind it runs — no cohort load,
+    no consent call, no CDR fan-out, no audit row for a read that did not
+    happen."""
+    @wraps(view)
+    def _gone(*args, **kwargs):
+        return jsonify({
+            "error": "gone",
+            "message": (
+                "This legacy row-level endpoint is disabled because it "
+                "bypassed k=5 small-cell suppression (DEBT-35). Use the "
+                "federated analysis at /analysis."),
+        }), 410
+    return _gone
 
 
 # ---------------------------------------------------------------------------
@@ -524,8 +554,14 @@ def define_cohort():
 @researcher_required
 @audit_read
 def list_cohorts():
+    query = db.session.query(Cohort)
+    if not _caller_is_admin():
+        owner = _owner_label()
+        if owner == "anonymous":
+            return jsonify({"cohorts": [], "n": 0})
+        query = query.filter(Cohort.owner_label == owner)
     rows = (
-        db.session.query(Cohort)
+        query
         .order_by(Cohort.created_at.desc())
         .limit(200)
         .all()
@@ -548,7 +584,9 @@ def _get_cohort_or_404(cohort_id: str) -> dict:
     The stored row is not rewritten (the definition is an audit artefact);
     only the in-request view shrinks."""
     row = db.session.query(Cohort).filter_by(guid=cohort_id).one_or_none()
-    if row is None:
+    # Another researcher's cohort is reported as absent, not as forbidden, so
+    # a guessed id does not confirm that the cohort exists (DEBT-35).
+    if row is None or not _may_read_cohort(row):
         abort(404, description="cohort not found")
     cohort = _row_to_dict(row)
     consented, consent_summary = _apply_research_consent(set(cohort["members"]))
@@ -556,6 +594,22 @@ def _get_cohort_or_404(cohort_id: str) -> dict:
     cohort["n"] = len(consented)
     cohort["consent"] = consent_summary
     return cohort
+
+
+def _caller_is_admin() -> bool:
+    blob = getattr(g, "access_blob", None) or {}
+    if isinstance(blob, dict):
+        return bool(blob.get("is_su_admin"))
+    return bool(getattr(blob, "is_su_admin", False))
+
+
+def _may_read_cohort(row: Cohort) -> bool:
+    """Owner or SU admin. A row with no owner is readable by admins only."""
+    if _caller_is_admin():
+        return True
+    owner = _owner_label()
+    return bool(row.owner_label) and owner != "anonymous" \
+        and row.owner_label == owner
 
 
 def _owner_label() -> str:
@@ -632,6 +686,7 @@ def cohort_histogram(cohort_id: str, canonical: str):
 
 
 @bp.get("/cohort/<cohort_id>/variable/<path:canonical>/boxplot")
+@legacy_row_level_disabled
 @researcher_required
 @audit_read
 def cohort_boxplot(cohort_id: str, canonical: str):
@@ -696,6 +751,7 @@ def cohort_boxplot(cohort_id: str, canonical: str):
 
 
 @bp.get("/cohort/<cohort_id>/scatter")
+@legacy_row_level_disabled
 @researcher_required
 @audit_read
 def cohort_scatter(cohort_id: str):
@@ -787,6 +843,7 @@ def cohort_trend(cohort_id: str):
 # ---------------------------------------------------------------------------
 
 @bp.get("/cohort/<cohort_id>/export")
+@legacy_row_level_disabled
 @researcher_required
 @audit_read
 def cohort_export(cohort_id: str):

@@ -1,4 +1,15 @@
+# Secrets and their backups (DEBT-32). A renamed .env is still a .env:
+# .env.bak, .env.pre-xyz, .env.replaced-by-shared-<ts> all hold live keys.
 .env
+.env.*
+!.env.example
+*.env
+!*.env.example
+.env.bak*
+*.pre*
+*.bak*
+*.orig
+
 .venv/
 __pycache__/
 *.pyc

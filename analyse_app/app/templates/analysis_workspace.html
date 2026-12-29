@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Analys · analyse.pdhc</title>
 <style>
+  /* a11y (QC batch 2): readable base size, visible keyboard focus */
+  html { font-size:15px; }
+  :focus-visible { outline:3px solid #2a6ebb; outline-offset:2px; }
   :root { --border:#d9dde3; --card-bg:#fff; --primary:#2a6ebb; --muted:#667;
           --warn-bg:#fff8e1; --warn-br:#e0a800; }
   * { box-sizing:border-box; }
@@ -53,7 +56,8 @@
     <h2>Fråga</h2>
     <p class="muted">En analysspecifikation. Den valideras innan något körs, och
        felmeddelandet säger vad som saknas — inte bara att den är ogiltig.</p>
-    <textarea name="spec" spellcheck="false">{{ example }}</textarea>
+    <label for="spec">Analysspecifikation (JSON)</label>
+    <textarea id="spec" name="spec" spellcheck="false">{{ example }}</textarea>
     <p style="margin:.7rem 0 0"><button type="submit">Kör analysen</button></p>
   </form>
 

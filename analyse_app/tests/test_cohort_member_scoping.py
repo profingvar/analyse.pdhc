@@ -5,7 +5,13 @@ scatter and export were deliberately lenient. Each test puts a non-member
 ("z") in the CDR answer and asserts it is left out."""
 from __future__ import annotations
 
+import pytest
+
 from app.analyse.federation import FanoutResponse, FanoutResult
+
+#: DEBT-35: these tests drive a legacy row-level endpoint that now returns 410.
+LEGACY_ROW_LEVEL_DISABLED = pytest.mark.skip(
+    reason="DEBT-35 (2026-12-29): legacy row-level endpoint disabled (410); it bypassed k=5 suppression. Rebuild on the federated k=5 engine.")
 
 CODE = "https://termbank.pdhc.se/CodeSystem/loinc/4548-4"
 
@@ -50,6 +56,7 @@ def test_histogram_counts_members_only(client, ips_patients, monkeypatch):
     assert b["max"] < 90
 
 
+@LEGACY_ROW_LEVEL_DISABLED
 def test_scatter_pairs_members_only(client, ips_patients, monkeypatch):
     cid = _cohort(client, ips_patients)
     _fanout(monkeypatch, ROWS)
@@ -57,6 +64,7 @@ def test_scatter_pairs_members_only(client, ips_patients, monkeypatch):
     assert sorted(p["patient_guid"] for p in b["points"]) == ["a", "b"]
 
 
+@LEGACY_ROW_LEVEL_DISABLED
 def test_export_writes_members_only(client, ips_patients, monkeypatch):
     cid = _cohort(client, ips_patients)
     _fanout(monkeypatch, ROWS)
