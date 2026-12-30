@@ -118,6 +118,23 @@ services:
       db:
         condition: service_healthy
 
+  node_cdrnorrland:
+    build: .
+    container_name: analyse_node_cdrnorrland
+    restart: unless-stopped
+    env_file:
+      - .env
+      - ${ANALYSE_SHARED_DIR:-/usr/local/www/analyse.pdhc/shared}/node_cdrnorrland.env
+    environment:
+      DATABASE_URL: "postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB}"
+    volumes:
+      - ${ANALYSE_NODE_CONFIG_DIR:-/Users/miserver/analyse_node_config}:/app/shared:ro
+    ports:
+      - "127.0.0.1:9115:9110"
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   pgdata:
     name: ${DB_VOLUME:-analyse_pdhc_pgdata}
