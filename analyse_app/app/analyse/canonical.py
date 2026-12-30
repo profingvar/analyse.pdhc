@@ -27,6 +27,7 @@ from __future__ import annotations
 
 from flask import Blueprint, current_app, jsonify, request, g
 
+from app.analyse.clinical_note import may_be_clinical_note
 from app.analyse.federation import CdrRegistry, fanout
 from app.analyse.callers import PATIENT_DATA_CALLERS, caller_check
 from app.analyse.purpose import purpose_headers
@@ -93,6 +94,8 @@ def query_table(table_name):
         responded += 1
         rows = r.body.get("rows") or []
         for row in rows:
+            if may_be_clinical_note(row):      # T-0022
+                continue
             tagged = dict(row)
             tagged["_cdr_id"] = r.cdr_id
             merged_rows.append(tagged)

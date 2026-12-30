@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from flask import Blueprint, current_app, jsonify, request, g
 
+from app.analyse.clinical_note import may_be_clinical_note
 from app.analyse.federation import CdrRegistry, fanout
 from app.analyse.callers import PATIENT_DATA_CALLERS, caller_check
 from app.analyse.purpose import purpose_headers
@@ -52,6 +53,8 @@ def _federated_search(path: str, params: dict, registry: CdrRegistry,
         responded += 1
         comps = r.body.get("compositions") or []
         for comp in comps:
+            if may_be_clinical_note(comp):     # T-0022
+                continue
             tagged = dict(comp) if isinstance(comp, dict) else {"raw": comp}
             tagged["_cdr_id"] = r.cdr_id
             merged.append(tagged)

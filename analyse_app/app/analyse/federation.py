@@ -24,6 +24,8 @@ from typing import Any, Callable, Iterable
 
 import requests
 
+from app.analyse.clinical_note import may_be_clinical_note
+
 
 log = logging.getLogger(__name__)
 
@@ -463,7 +465,8 @@ def concat_series(per_cdr: list[FanoutResult]) -> list[dict]:
     """Concatenate per-CDR Bundle entries, tagging each with its source.
 
     Used by the researcher trend / scatter paths so the UI can colour
-    points by region.
+    points by region. Clinical Notes are dropped (T-0022): every row-level
+    researcher answer is built from this list.
     """
     out: list[dict] = []
     for r in per_cdr:
@@ -471,6 +474,8 @@ def concat_series(per_cdr: list[FanoutResult]) -> list[dict]:
             continue
         for entry in r.body.get("entry") or []:
             res = entry.get("resource") or {}
+            if may_be_clinical_note(res):
+                continue
             res = dict(res)
             res["_cdr_id"] = r.cdr_id
             res["_region_label"] = r.region_label

@@ -30,6 +30,8 @@ Behaviour
 - Locally filter each Bundle's entries by ``basedOn[*].identifier.value
   ∈ sr_guid_set`` — exactly the filter cdr1's removed endpoint did
   in SQL/Python. Same client-side helper.
+- Drop every Clinical Note (T-0022, ``app/analyse/clinical_note.py``):
+  free text never leaves here, even if a CDR sends it.
 - Merge filtered entries into one searchset Bundle. Order is the
   registry order so the consumer sees a stable layout.
 """
@@ -39,6 +41,7 @@ from datetime import datetime, timezone
 
 from flask import Blueprint, current_app, jsonify, request, g
 
+from app.analyse.clinical_note import may_be_clinical_note
 from app.analyse.federation import CdrRegistry, fanout
 from app.analyse.callers import PATIENT_DATA_CALLERS, caller_check
 
@@ -128,6 +131,8 @@ def search_observations():
             continue
         for entry in (r.body.get("entry") or []):
             resource = entry.get("resource") or {}
+            if may_be_clinical_note(resource):
+                continue
             if _resource_belongs_to_sr(resource, sr_set):
                 matched.append({"resource": resource})
 

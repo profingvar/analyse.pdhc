@@ -94,6 +94,8 @@ from typing import Any, Iterable
 
 import requests
 
+from app.analyse.clinical_note import may_be_clinical_note
+
 DEFAULT_TIMEOUT = 30.0
 
 #: How many patients this client asks about at once.
@@ -443,6 +445,11 @@ class NodeReader:
                     f"asked about ({guid[:8]}…) — the `patient` filter was "
                     f"not applied, so this read is wider than the cohort it "
                     f"was asked for")
+            if may_be_clinical_note(res):
+                # T-0022: `_value_of` reads valueString, so a note's text would
+                # otherwise become a value. After the allowlist check, so a
+                # read that is too wide is still refused.
+                continue
             value, unit = _value_of(res)
             row: dict[str, Any] = {
                 "patient_guid": guid,

@@ -405,3 +405,14 @@
 - analyse_app/app/templates/analysis_answer.html
 - analyse_app/app/templates/analysis_question.html
 - analyse_app/tests/test_question_form.py
+
+2026-12-30 T-0022 Clinical Notes never leave analyse.pdhc (NOT deployed):
+- analyse_app/app/analyse/clinical_note.py (new)
+- analyse_app/app/analyse/observations_search.py
+- analyse_app/app/analyse/canonical.py
+- analyse_app/app/analyse/openehr.py
+- analyse_app/app/analyse/federation.py
+- analyse_app/app/analyse/measure_counts.py
+- analyse_app/app/node/reader.py
+- analyse_app/tests/test_clinical_note_guard_t0022.py (new)
+- changed_files.md

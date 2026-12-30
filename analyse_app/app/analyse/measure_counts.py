@@ -15,6 +15,8 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 
+from app.analyse.clinical_note import may_be_clinical_note
+
 #: Page size for a CDR that can only return rows. cdr.pdhc's own cap.
 ROW_PAGE = 30000
 
@@ -60,6 +62,8 @@ def collect(results) -> tuple[dict[str, dict[str, int]], list[dict]]:
         if body.get("resourceType") == "PdhcCounts":
             src["mode"] = "counted_by_cdr"
             for c in body.get("counts") or []:
+                if may_be_clinical_note(c):    # T-0022
+                    continue
                 p, k = c.get("patient"), normalise(c.get("code"))
                 n = int(c.get("n") or 0)
                 if p and k and n:
@@ -71,6 +75,8 @@ def collect(results) -> tuple[dict[str, dict[str, int]], list[dict]]:
             src["truncated"] = len(entries) >= ROW_PAGE
             for e in entries:
                 obs = e.get("resource") or {}
+                if may_be_clinical_note(obs):  # T-0022
+                    continue
                 if obs.get("resourceType") not in (None, "Observation"):
                     continue
                 coding = ((obs.get("code") or {}).get("coding") or [{}])[0]
