@@ -40,7 +40,28 @@ ANALYSES: dict[str, tuple[str, str]] = {
     "compare_groups": ("Jämför åldersgrupper", "F7"),
     "over_time": ("Förlopp över tid", "F9"),
     "paired_change": ("Förändring hos samma patienter: före och efter", "F10"),
+    # Phase 5b.
+    "forest": ("Skogsdiagram: jämför källor eller kliniker", "F8"),
+    "kaplan_meier": ("Överlevnadskurva: tid till händelse (Kaplan–Meier)",
+                     "F11"),
+    "multivariable": ("Flera förklarande variabler samtidigt (regression)",
+                      "F12"),
 }
+
+#: F8 — what one row of the forest plot is.
+FOREST_GROUPS = {"node": "Per källa (vårdgivare eller region)",
+                 "clinic": "Per klinik"}
+#: F11 — the narrowest interval width the curve may use, in the time
+#: variable's own unit (days, as a rule). The node widens it by doubling
+#: until no interval holds a handful of events.
+KM_STEPS = (7, 14, 30, 60, 90, 180, 365)
+KM_DEFAULT_STEP = 30
+#: F12 — the model family, in plain words.
+FAMILIES = {"gaussian": "Linjär regression (utfallet är ett mätvärde)",
+            "binomial": "Logistisk regression (utfallet är ja/nej)"}
+#: F12 — the engine's limit.
+MAX_PREDICTORS = 10
+BIRTH_YEAR = "birth_year"
 
 #: Anonymity thresholds on offer. A node always applies at least its own
 #: floor, so asking for 5 at a node whose floor is 10 still gives 10.
@@ -99,6 +120,34 @@ class Choices:
         for guid, m in self.measures.items():
             out[f"count:{guid}"] = {"name": f"Antal mätningar av {m['name']}",
                                     "from": guid, "agg": "count"}
+        return out
+
+    def binaries(self) -> dict[str, dict[str, Any]]:
+        """Phase 5b — what can be a yes/no (0/1) variable: the coded answers.
+
+        A forest plot's comparison, a survival curve's event and a logistic
+        model's outcome must be coded 0/1 (or false/true). A coded answer
+        that turns out not to be is refused by the node's engine, which the
+        answer page then reports; nothing is recoded here.
+        """
+        return {f"coded:{guid}": {"name": m["name"], "from": guid,
+                                  "agg": "last"}
+                for guid, m in self.coded.items()}
+
+    def predictors(self) -> dict[str, dict[str, Any]]:
+        """Phase 5b — what can explain an outcome in a multivariable model:
+        every measurement (aggregated as the form says), every coded 0/1
+        answer, the number of measurements, and the birth year."""
+        out: dict[str, dict[str, Any]] = {}
+        for guid, m in self.measures.items():
+            out[f"measure:{guid}"] = {"name": m["name"], "from": guid,
+                                      "agg": None}
+        out.update(self.binaries())
+        for guid, m in self.measures.items():
+            out[f"count:{guid}"] = {"name": f"Antal mätningar av {m['name']}",
+                                    "from": guid, "agg": "count"}
+        out[BIRTH_YEAR] = {"name": "Födelseår",
+                           "from": "demographics.birth_year", "agg": None}
         return out
 
 
@@ -263,6 +312,25 @@ def _filters(form) -> tuple[dict[str, Any] | None, list[str]]:
     return (out or None), said
 
 
+def _var(variables: list[dict[str, Any]], name: str, src: str,
+         agg: str | None) -> str:
+    """Declare a variable, or reuse one that is already the same thing.
+    Returns its name, made unique when two different things share one."""
+    for v in variables:
+        if v["from"] == src and v.get("agg") == agg:
+            return v["name"]
+    taken = {v["name"] for v in variables}
+    unique, i = name, 2
+    while unique in taken:
+        unique = f"{name} ({i})"
+        i += 1
+    var: dict[str, Any] = {"name": unique, "from": src}
+    if agg:
+        var["agg"] = agg
+    variables.append(var)
+    return unique
+
+
 def build(form, choices: Choices, sources: list[str]) -> tuple[dict, dict]:
     """(spec, the question in words). Raises BadChoice.
 
@@ -270,6 +338,11 @@ def build(form, choices: Choices, sources: list[str]) -> tuple[dict, dict]:
     the confidence level, the constrained cohort filters and travelling-
     patient deduplication. A form without the Phase 4 fields builds exactly
     the spec it built before.
+
+    Phase 5b: F8 forest plot, F11 Kaplan-Meier and F12 multivariable
+    regression, from the same kind of keys. Their yes/no variables are coded
+    answers only (`Choices.binaries`), and every predictor is a key from
+    `Choices.predictors` — never a name or a concept typed by the person.
     """
     analysis = _one_of(form.get("analysis") or "describe", ANALYSES,
                        "Välj en fråga i listan.")
@@ -401,6 +474,86 @@ def build(form, choices: Choices, sources: list[str]) -> tuple[dict, dict]:
         analyses = [{"type": "over_time", "var": name, "bin_days": bin_days,
                      "range_days": list(rng)}]
         about = f"{name}, {TREND_STEPS[step][0].lower()}"
+    elif analysis == "forest":
+        group = _one_of(form.get("forest_group") or "node", FOREST_GROUPS,
+                        "Välj vad varje rad i skogsdiagrammet ska vara.")
+        a = {"type": "forest", "variable": name, "group_by": group}
+        about = f"{name}, {FOREST_GROUPS[group].lower()}"
+        compare_key = form.get("compare_var") or ""
+        if compare_key:
+            b = choices.binaries().get(compare_key)
+            if b is None:
+                raise BadChoice("Välj en ja/nej-fråga att jämföra i listan.")
+            a["compare_var"] = _var(variables, b["name"], b["from"],
+                                    b["agg"])
+            about += f": ja mot nej för {b['name']}"
+        analyses = [a]
+    elif analysis == "kaplan_meier":
+        # The time is the chosen measurement — the patient's latest recorded
+        # follow-up time, in its own unit — and the event a coded 0/1 answer
+        # (1 = it happened at that time, 0 = still free of it then).
+        agg = "last"
+        variables = [{"name": name, "from": guid, "agg": agg}]
+        b = choices.binaries().get(form.get("km_event") or "")
+        if b is None:
+            raise BadChoice("Välj vilken händelse kurvan gäller (en ja/nej-"
+                            "fråga) i listan.")
+        event = _var(variables, b["name"], b["from"], b["agg"])
+        a = {"type": "kaplan_meier", "time": name, "event": event}
+        about = f"{b['name']} över tid ({name})"
+        group_key = form.get("km_group") or ""
+        if group_key:
+            c = choices.categories().get(group_key)
+            if c is None:
+                raise BadChoice("Välj en gruppering i listan.")
+            if (c["from"], c["agg"]) in ((guid, agg), (b["from"], b["agg"])):
+                raise BadChoice("Grupperingen måste vara en annan fråga än "
+                                "tiden och händelsen.")
+            a["group_by"] = _var(variables, c["name"], c["from"], c["agg"])
+            about += f", per {c['name'].lower()}"
+        try:
+            step = int(form.get("km_step") or KM_DEFAULT_STEP)
+        except ValueError:
+            step = -1
+        _one_of(step, KM_STEPS, "Välj ett tidssteg i listan.")
+        if step != KM_DEFAULT_STEP:
+            a["time_step"] = step
+        analyses = [a]
+    elif analysis == "multivariable":
+        family = _one_of(form.get("family") or "gaussian", FAMILIES,
+                         "Välj linjär eller logistisk regression.")
+        if family == "binomial":
+            b = choices.binaries().get(form.get("outcome_binary") or "")
+            if b is None:
+                raise BadChoice("Välj ett ja/nej-utfall i listan.")
+            outcome_from, outcome_agg = b["from"], b["agg"]
+            variables = []
+            outcome = _var(variables, b["name"], b["from"], b["agg"])
+        else:
+            outcome_from, outcome_agg, outcome = guid, agg, name
+        keys = _getlist(form, "predictors")
+        if not keys:
+            raise BadChoice("Välj minst en förklarande variabel.")
+        if len(keys) > MAX_PREDICTORS:
+            raise BadChoice(f"Välj högst {MAX_PREDICTORS} förklarande "
+                            f"variabler.")
+        if len(set(keys)) != len(keys):
+            raise BadChoice("Varje förklarande variabel kan bara väljas en "
+                            "gång.")
+        offered = choices.predictors()
+        names: list[str] = []
+        for key in keys:
+            p = offered.get(key)
+            if p is None:
+                raise BadChoice("Välj förklarande variabler i listan.")
+            p_agg = agg if key.startswith("measure:") else p["agg"]
+            if p["from"] == outcome_from and p_agg == outcome_agg:
+                raise BadChoice("Utfallet kan inte också vara en "
+                                "förklarande variabel.")
+            names.append(_var(variables, p["name"], p["from"], p_agg))
+        analyses = [{"type": "multivariable", "outcome": outcome,
+                     "predictors": names, "family": family}]
+        about = f"{outcome} förklarat av {', '.join(names)}"
     else:                                          # paired_change
         improved = _one_of(form.get("improved_when") or "", IMPROVED,
                            "Välj vilken riktning som är bättre.")

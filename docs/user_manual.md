@@ -30,7 +30,8 @@ out, or an administrator ends your session, access stops at once.
 
 ## Asking a question, step by step
 
-The form has five parts. The labels on the page are in Swedish; the English
+The form has five parts (part 3 has a second block for the forest plot,
+survival curve and regression). The labels on the page are in Swedish; the English
 meaning is given here.
 
 ### 1. What do you want to know? (Vad vill du veta?)
@@ -49,6 +50,9 @@ right method for the question.
 | Jämför åldersgrupper | **F7 Compare groups** | Average per age group with confidence intervals, and the difference between the groups |
 | Förlopp över tid | **F9 Course over time** | Average per week, month or quarter since each patient's first measurement, with a confidence band |
 | Förändring hos samma patienter: före och efter | **F10 Before and after** | Each patient's first value against their latest: average change, its confidence interval, a paired t-test, effect size and how many improved |
+| Skogsdiagram: jämför källor eller kliniker | **F8 Forest plot** | One estimate per source or clinic with its confidence interval, two pooled estimates (fixed effect and random effects) and how much the sites disagree (heterogeneity) |
+| Överlevnadskurva: tid till händelse (Kaplan–Meier) | **F11 Survival curve** | The share of patients still free of an event over time, with a confidence band, the median time and, for two or more groups, a log-rank test |
+| Flera förklarande variabler samtidigt (regression) | **F12 Multivariable regression** | How an outcome depends on up to ten explanatory variables at once: linear regression for a measurement, logistic regression (odds ratios) for a yes/no outcome |
 
 ### 2. Measurement (Mätvärde)
 
@@ -72,6 +76,27 @@ Fill in only the fields your question needs; the others are ignored.
   value is an improvement, and the answer also shows the share of patients who
   improved.
 
+The second block, **Skogsdiagram, överlevnadskurva och regression** (forest
+plot, survival curve and regression), holds the fields for F8, F11 and F12.
+Several of them need a **yes/no answer** (ja/nej-svar): a coded answer stored
+as 0 or 1, for example "readmitted" or "smoker". If no such answer is
+available, the form says so ("Det finns inga ja/nej-svar"), and the survival
+curve and logistic regression cannot be asked.
+
+| Field on the page | In English | Used by |
+|---|---|---|
+| Varje rad i skogsdiagrammet | **Each row of the forest plot**: per source (Per källa) or per clinic (Per klinik) | F8 |
+| Jämför ja mot nej | **Compare yes with no** (optional). Without it each row is the average of the measurement; with it each row is the difference in average, yes minus no | F8 |
+| Händelse | **Event**: the yes/no answer the curve is about (1 = it happened, 0 = followed without it). The time is the measurement in part 2, the patient's latest value, for example follow-up time in days | F11 |
+| Dela upp kurvan efter | **Split the curve by** (optional): sex, a coded answer or a number of measurements; one curve per group, at most 12 | F11 |
+| Minsta tidssteg | **Smallest time step**: 7, 14, 30 (default), 60, 90, 180 or 365, in the time's own unit | F11 |
+| Typ av regression | **Type of regression**: linear (Linjär, the outcome is the measurement in part 2) or logistic (Logistisk, the outcome is a yes/no answer) | F12 |
+| Ja/nej-utfall | **Yes/no outcome** for logistic regression | F12 |
+| Förklarande variabler | **Explanatory variables**: tick 1 to 10. Measurements (averaged or latest, as chosen in part 2), yes/no answers, the number of measurements of something, and birth year | F12 |
+
+The outcome cannot also be an explanatory variable. Explanatory variables
+must be numbers or coded 0/1; a category such as sex cannot be used directly.
+
 ### 4. Which patients (Vilka patienter)
 
 These filters narrow the group. They are applied inside each CDR, before
@@ -87,7 +112,11 @@ anything is counted.
 - **Sex** — female, male, other, unknown. Ticking none includes everyone. A
   patient with no recorded sex counts as "unknown".
 - **Consent the patient must have given** — quality follow-up or research.
-  Only patients whose own consent settings allow it are included.
+  Only patients whose own consent settings allow it are included. Every
+  question from the form is asked for statistics, which counts as quality
+  follow-up (statistical process control). Wherever a source checks each
+  patient's own consent settings, it therefore requires consent to quality
+  follow-up. This choice can add a requirement, never remove one.
 - **Minimum completeness** — the share (0–100 %) of the question's
   measurements a patient must have a value for.
 - **Count patients in several regions once** (cross-region travelling-patient
@@ -151,6 +180,85 @@ first measurement, never its true lowest or highest value. The table gives:
 An association between two measurements says nothing about why they move
 together.
 
+### Forest plot (F8)
+
+Each row of the chart is one site: a source (region or care provider) or a
+clinic. The **square** is the site's estimate and the **horizontal line** its
+confidence interval; a bigger square means the site weighs more in the pooled
+result, because its estimate is more precise. Below them are two
+**diamonds**: the pooled estimate with a fixed-effect model and with a
+random-effects model (DerSimonian–Laird). The width of a diamond is its
+confidence interval. A dashed vertical line marks 0 (no difference) when you
+compare yes with no, and the pooled average otherwise.
+
+The table gives each site's number of patients, estimate, standard error
+(SE), confidence interval and weight in each model, and a heterogeneity
+summary:
+
+- **Cochran's Q**, its degrees of freedom (df) and **p** — whether the sites
+  differ more than chance would explain.
+- **I²** — the share (0–100 %) of the variation between sites that chance
+  does not explain. Around 25 % is low, 50 % moderate, 75 % high.
+- **τ²** — the estimated variance between the sites' true values. It is 0
+  when the sites agree, and then the two models give the same answer.
+
+When the sites disagree, prefer the random-effects diamond: it is wider
+because it allows for real differences between sites. A site with fewer than
+k patients (or, when comparing, fewer than k in either the yes or the no
+group) is shown as "dold: <k patienter" (hidden). With fewer than two sites
+left, nothing is pooled and no heterogeneity is shown.
+
+### Survival curve (F11)
+
+The curve starts at 100 % and steps down each time patients have the event.
+It shows the **share still free of the event** over time, with a shaded
+confidence band, and a dashed line at 50 %. The **median time** is when the
+curve first reaches 50 % or below; "ej nådd" means it never did. With two or
+more groups, each has its own colour and line style, and the **log-rank
+test** (χ², df, p) says whether the curves differ more than chance would
+explain. It compares them over the time all the groups cover.
+
+To protect patients, the curve is coarser than a textbook one:
+
+- Times are shown only as **intervals** (at least the smallest time step, and
+  doubled as often as needed). No patient's own event time is shown.
+- No interval shows between 1 and k − 1 events.
+- **The tail is truncated**: each curve stops where fewer than k patients
+  remain under follow-up. A short tick marks the end of each curve, and the
+  table's "Kurvan visas till" (curve shown until) gives the time.
+- A group with too few patients or events is left out, and the card says so.
+
+The table lists, per interval, the patients at risk (I riskzonen), events
+(Händelser), censored patients (Censurerade, followed without the event until
+then), S(t) and its confidence interval.
+
+### Multivariable regression (F12)
+
+Each explanatory variable's effect is **adjusted for the others** in the
+model. The chart shows one row per variable: the estimate and its confidence
+interval, and a dashed line at "no effect".
+
+- **Linear regression** (Linjär): β is how much the outcome changes, on
+  average, for one unit of the variable with the others held fixed. The line
+  of no effect is at 0. The table gives β, its standard error (SE), the
+  confidence interval, t and p, and for the whole model R², adjusted R², the F
+  test and the number of patients (n).
+- **Logistic regression** (Logistisk): the **odds ratio** (Oddskvot, OR) is
+  how the odds of the outcome change for one unit of the variable; 1 means no
+  effect, 2 doubles the odds, 0.5 halves them. The chart uses a logarithmic
+  scale so that 0.5 and 2 lie equally far from 1. The table gives β, OR, the
+  OR's confidence interval, z and p, and for the model McFadden's pseudo-R²,
+  the log-likelihood, n, the number with the outcome, whether the fit
+  converged, and the number of iterations.
+
+No coefficients are shown when there are too few patients for the number of
+variables, a yes/no variable has fewer than k patients in one group, the
+outcome has fewer than k patients with or without it (logistic), the
+variables are too closely related ("hänger för tätt ihop"), or the fit did
+not converge. Only patients with a value for every variable are included. A
+regression describes how values move together; it does not show that one
+causes another.
+
 ### Before and after (F10)
 
 The average change is the latest value minus the first value, per patient,
@@ -191,7 +299,8 @@ export contains **only aggregate, k-anonymised statistics**, then offers:
   sources took part, the time, the aggregate results and the deduplication
   summary. Someone with the right access can rerun the same question from it.
 - **Diagram (SVG)** — each chart as an image file, with the anonymity line
-  written inside the image.
+  written inside the image. This includes the forest plot, the survival curve
+  and the regression chart.
 
 Only you can export your own runs, for 24 hours after you ran them. Every
 export is logged.

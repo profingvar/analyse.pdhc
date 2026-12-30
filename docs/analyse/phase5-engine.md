@@ -1,10 +1,12 @@
 # Phase 5a — engine: forest plot, Kaplan-Meier, multivariable (2026-12-30)
 
 Implements the consent-mapping decision and Phase 5a (engine) of
-`pdhc-knowledge/architecture/analyse-renovation-plan.md`. Branch
-`feat/analyse-phase5a-engine`; **not merged, not pushed, not deployed**. The
-`/analysis` form does not offer these analyses yet (that is Phase 5b); a spec
-file, the CLI or the API can request them.
+`pdhc-knowledge/architecture/analyse-renovation-plan.md`. On `main` since
+`7f2a3ee`; not deployed. Phase 5b (branch `feat/analyse-phase5b-ui-and-docs`,
+not merged) adds the `/analysis` form, answer cards, inline SVG charts and
+F13 exports for all three; see `docs/technical.md` ("Form-to-spec builder",
+"Answer view") and `docs/user_manual.md`. A spec file, the CLI or the API can
+request them as well.
 
 ## Consent mapping (Martin, 2026-12-30)
 
@@ -194,4 +196,11 @@ unit-diagonal matrix. A singular or collinear matrix gives
    `linear_regression` stays registered but no spec type reaches it.
 6. **Categorical predictors.** F12 needs predictors coded numerically, for
    example 0/1 dummies. A categorical value such as `sex` is dropped as an
-   incomplete case. Dummy coding belongs to the Phase 5b form.
+   incomplete case. Phase 5b did not add dummy coding: the form offers numeric
+   and 0/1 predictors only, because a spec variable cannot recode values.
+7. **Coarse pooled curves (found in Phase 5b, needs a decision).** Rule 3
+   often forces several doublings at a node, because the interval just
+   before the tail is cut tends to hold 1..k−1 events. The coordinator
+   re-bins to the widest grid, so one such source can reduce the pooled
+   curve to one or two steps. One option is to cut the tail at that interval
+   instead of doubling. That is an engine change, not made in Phase 5b.

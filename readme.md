@@ -16,10 +16,11 @@ clinical dashboard and are not here.
 - User guide: [docs/user_manual.md](docs/user_manual.md)
 - Technical documentation: [docs/technical.md](docs/technical.md)
 - Engine details (Phase 3): [docs/analyse/phase3-engine.md](docs/analyse/phase3-engine.md)
+- Forest plot, Kaplan–Meier and multivariable engine (Phase 5): [docs/analyse/phase5-engine.md](docs/analyse/phase5-engine.md)
 - Node policy reference: [docs/analyse/node-policy.md](docs/analyse/node-policy.md)
 - Architecture decisions: [docs/analyse/decisions/](docs/analyse/decisions/)
 
-## What it can answer (Release 1)
+## What it can answer
 
 From the plain-language question form at `/analysis`:
 
@@ -34,6 +35,9 @@ From the plain-language question form at `/analysis`:
 | F7 | Compare age groups | `compare_groups` |
 | F9 | Course over time | `over_time` |
 | F10 | Before-and-after change in the same patients | `paired_change` |
+| F8 | Forest plot: one estimate per source or clinic, pooled by fixed-effect and random-effects (DerSimonian–Laird) meta-analysis, with heterogeneity (Q, I², τ²) | `forest` |
+| F11 | Survival curve (Kaplan–Meier) with confidence band, median time and log-rank test | `kaplan_meier` |
+| F12 | Multivariable regression: linear (exact, one round) or logistic (federated Newton–Raphson, odds ratios) | `multivariable` |
 | F13 | Export: aggregate CSV, JSON analysis receipt, SVG chart | export routes |
 
 Every answer carries its **anonymity threshold** (`k = 5`, `10` or `20`,
@@ -51,8 +55,12 @@ No patient-level data leaves a node. Groups smaller than `k` are shown as
 `<k`; a second cell is hidden when the first could otherwise be worked out
 from a total; a question that differs from a wider one by only a few patients
 is refused at the node (the difference-attack guard). Scatter plots are never
-drawn. Exports contain the same k-safe aggregates as the page and nothing
-else. Every run and every export is logged. See
+drawn, and a survival curve shows times only as intervals and stops before
+fewer than `k` patients remain at risk. Exports contain the same k-safe aggregates as the page and nothing
+else. Every run and every export is logged. Questions from the form use the
+`statistics` purpose; where a node checks a patient's own consent flags,
+`statistics` needs the quality follow-up flag (statistical process control is
+part of quality follow-up). See
 [docs/technical.md](docs/technical.md#disclosure-control).
 
 ## Identity and ports
@@ -95,7 +103,7 @@ rm -rf /tmp/analyse-venv
 ```
 
 The suite is offline and hermetic (SQLite in memory, `AUTH_MODE=off`, every
-network call patched). On 2026-12-30 it gave 1011 passed, 20 skipped.
+network call patched). On 2026-12-30 it gave 1160 passed, 20 skipped.
 
 ## Deployment
 

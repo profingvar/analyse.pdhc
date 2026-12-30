@@ -56,6 +56,13 @@ data_mode: synthetic
 local_consent_flags: false
 ```
 
+When this node reads `consent_flags`, the purpose decides which flag must be
+true (`app/node/selection.py::PURPOSE_CONSENT_FLAGS`): `statistics` →
+`quality_followup` (confirmed by Martin, 2026-12-30: statistical process
+control is part of quality follow-up), `quality_registry` →
+`quality_followup` and `research` → `research`. `sparr_active` and
+`opt_out_secondary_use` must be false for every purpose.
+
 ## Why the defaults lean the way they do
 
 **No stated purposes means the node answers nothing.** A policy someone

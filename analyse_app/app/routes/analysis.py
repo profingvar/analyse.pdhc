@@ -93,6 +93,11 @@ def _run(spec: AnalysisSpec) -> tuple[Any, str]:
     from app.testing import synth
     sources = synth.build(nodes=SYNTH_NODES, patients=SYNTH_PATIENTS,
                           seed=SYNTH_SEED)
+    from app.coordinator.iterate import needs_rounds, run_rounds
+    if needs_rounds(spec):
+        # F12 logistic: federated Newton-Raphson, one round per step, just
+        # as run_distributed does over the wire.
+        return run_rounds(spec, lambda s: synth.run(s, sources)), "synthetic"
     return synth.run(spec, sources), "synthetic"
 
 
@@ -452,6 +457,353 @@ def _paired_block(block, pooled, k_min, lang, before, after, caption=None):
         zero_line=True, caption=caption)
 
 
+
+# ── Phase 5b: F8 forest plot, F11 Kaplan-Meier, F12 multivariable ────
+
+def _site_label(site: Any, lang: str,
+                names: dict[str, str] | None = None) -> str:
+    """A forest row's name. `clinics[i]` is the i-th clinic of the spec
+    (the GUID never left the node); the page that asked knows its name."""
+    site = str(site)
+    if names and site in names:
+        return names[site]
+    if site.startswith("clinics[") and site.endswith("]"):
+        n = site[len("clinics["):-1]
+        if n.isdigit():
+            return (f"Klinik {int(n) + 1}" if lang == "sv"
+                    else f"Clinic {int(n) + 1}")
+    return site
+
+
+def _forest_block(block, pooled, k_min, lang, caption, site_names=None):
+    sv = lang == "sv"
+    pct = _pct_label(pooled.get("ci_level", 0.95))
+    two_arm = pooled.get("measure") == "mean_difference"
+    sites = pooled.get("sites") or []
+    if not sites:
+        block["sentence"] = (
+            "Inget skogsdiagram kan visas: ingen källa kunde visa en plats "
+            "med tillräckligt många patienter." if sv else
+            "No forest plot can be shown: no site had enough patients.")
+        return
+    marks, rows = [], []
+    hidden = 0
+    for s in sites:
+        label = _site_label(s.get("site"), lang, site_names)
+        if s.get("suppressed"):
+            hidden += 1
+            marks.append({"label": label, "suppressed": True})
+            rows.append([label, f"<{k_min}", "dold" if sv else "hidden",
+                         "–", "–", "–", "–"])
+            continue
+        lo, hi = _interval(s)
+        marks.append({"label": label, "estimate": s.get("estimate"),
+                      "low": lo, "high": hi,
+                      "weight": s.get("weight_random_pct")
+                      if s.get("weight_random_pct") is not None
+                      else s.get("weight_fixed_pct")})
+        n = _show(s.get("n"), k_min)
+        if two_arm:
+            n = (f"{n} ({_show(s.get('n_reference'), k_min)} + "
+                 f"{_show(s.get('n_comparison'), k_min)})")
+        rows.append([label, n, _fmt(s.get("estimate")), _fmt(s.get("se"), 3),
+                     f"{_fmt(lo)} – {_fmt(hi)}",
+                     _fmt(s.get("weight_fixed_pct"), 1),
+                     _fmt(s.get("weight_random_pct"), 1)])
+    ok = pooled.get("status") == "ok"
+    pooled_marks, pooled_rows = [], []
+    for key, sv_name, en_name in (
+            ("fixed", "Sammanvägt, fast effekt",
+             "Pooled, fixed effect"),
+            ("random", "Sammanvägt, slumpeffekt (DerSimonian–Laird)",
+             "Pooled, random effects (DerSimonian–Laird)")):
+        m = pooled.get(key)
+        name = sv_name if sv else en_name
+        if not (ok and isinstance(m, dict)):
+            continue
+        lo, hi = _interval(m)
+        pooled_marks.append({"label": name, "estimate": m.get("estimate"),
+                             "low": lo, "high": hi})
+        pooled_rows.append([name, _show(pooled.get("n"), k_min),
+                            _fmt(m.get("estimate")), _fmt(m.get("se"), 3),
+                            f"{_fmt(lo)} – {_fmt(hi)}",
+                            "100" if key == "fixed" else "–",
+                            "100" if key == "random" else "–"])
+    what = (("Skillnad i medelvärde" if sv else "Mean difference")
+            if two_arm else ("Medelvärde" if sv else "Mean"))
+    block["svg"] = charts.forest(
+        marks, pooled_marks,
+        title=(f"Skogsdiagram: {what.lower()} per plats" if sv
+               else f"Forest plot: {what.lower()} per site"),
+        level=pooled.get("ci_level", 0.95),
+        reference=0.0 if two_arm else (
+            pooled_marks[-1]["estimate"] if pooled_marks else None),
+        reference_label=((
+            "Streckad linje: ingen skillnad (0)" if sv
+            else "Dashed line: no difference (0)") if two_arm else ((
+                "Streckad linje: sammanvägt medelvärde (slumpeffekt)" if sv
+                else "Dashed line: pooled mean (random effects)")
+                if pooled_marks else "")),
+        k_min=k_min, caption=caption,
+        labels=({"site": "Plats", "estimate": f"Skattning [{pct} KI]",
+                 "weight": "Vikt", "hidden": "dold: &lt;{k} patienter",
+                 "not_pooled": "ej sammanvägt"} if sv else None))
+    head = (["Plats", "Patienter", what, "SE", f"{pct} KI", "Vikt fast %",
+             "Vikt slump %"] if sv else
+            ["Site", "Patients", what, "SE", f"{pct} CI", "Weight fixed %",
+             "Weight random %"])
+    tables = [charts.data_table(head, rows + pooled_rows,
+                                caption="Platser" if sv else "Sites")]
+    het = pooled.get("heterogeneity")
+    said = []
+    if ok and isinstance(het, dict):
+        tables.append(charts.data_table(
+            ["Mått" if sv else "Statistic", "Värde" if sv else "Value"],
+            [["Cochrans Q" if sv else "Cochran's Q", _fmt(het.get("q"))],
+             ["Frihetsgrader (df)" if sv else "Degrees of freedom (df)",
+              _fmt(het.get("df"))],
+             ["p (heterogenitet)" if sv else "p (heterogeneity)",
+              _p(het.get("p_heterogeneity"))],
+             ["I²", f"{_fmt(het.get('i2'), 1)} %"],
+             ["τ²", _fmt(het.get("tau2"), 4)]],
+            caption="Heterogenitet" if sv else "Heterogeneity"))
+        r = pooled.get("random") or {}
+        lo, hi = _interval(r)
+        said.append(
+            (f"Sammanvägt (slumpeffekt): {_fmt(r.get('estimate'))} "
+             f"({pct} KI {_fmt(lo)} – {_fmt(hi)}). I² = "
+             f"{_fmt(het.get('i2'), 0)} %: så stor del av spridningen mellan "
+             f"platserna som inte förklaras av slumpen.") if sv else
+            (f"Pooled (random effects): {_fmt(r.get('estimate'))} "
+             f"({pct} CI {_fmt(lo)} – {_fmt(hi)}). I² = "
+             f"{_fmt(het.get('i2'), 0)}%: the share of the variation between "
+             f"sites that is not explained by chance."))
+    else:
+        said.append(
+            "Färre än två platser kan visas, så ingen sammanvägning och "
+            "inget heterogenitetstest görs." if sv else
+            "Fewer than two sites can be shown, so nothing is pooled and "
+            "heterogeneity is not tested.")
+    if hidden:
+        said.append(
+            f"{hidden} plats(er) visas inte: färre än {k_min} patienter "
+            f"(i någon av grupperna)." if sv else
+            f"{hidden} site(s) hidden: fewer than {k_min} patients "
+            f"(in one of the groups).")
+    block["table"] = "".join(tables)
+    block["sentence"] = " ".join(said)
+
+
+def _km_block(block, pooled, k_min, lang, caption, time_name=None):
+    sv = lang == "sv"
+    strata = pooled.get("strata") or []
+    if pooled.get("suppressed") or not strata:
+        block["sentence"] = (
+            "Ingen överlevnadskurva kan visas: för få patienter eller för få "
+            f"händelser (färre än {k_min}) för att beskrivas säkert."
+            if sv else
+            "No survival curve can be shown: too few patients or events "
+            f"(fewer than {k_min}) to describe safely.")
+        return
+    pct = _pct_label(pooled.get("ci_level", 0.95))
+    single = len(strata) == 1 and str(strata[0].get("stratum")) in (
+        "", "all", "None")
+
+    def name(s):
+        if single:
+            return "Alla" if sv else "All"
+        return _label(s.get("stratum"), lang)
+    block["svg"] = charts.survival(
+        [{"name": name(s), "intervals": s.get("intervals") or []}
+         for s in strata],
+        title=("Andel utan händelsen över tid" if sv
+               else "Share without the event over time"),
+        level=pooled.get("ci_level", 0.95),
+        x_label=(f"tid ({time_name})" if sv else f"time ({time_name})")
+        if time_name else ("tid" if sv else "time"),
+        y_label="andel utan händelsen" if sv else "share without the event",
+        caption=caption)
+    rows = []
+    for s in strata:
+        for iv in s.get("intervals") or []:
+            lo, hi = iv.get("ci_low"), iv.get("ci_high")
+            rows.append([name(s), f"{_fmt(iv.get('start'), 0)}–"
+                                  f"{_fmt(iv.get('end'), 0)}",
+                         _show(iv.get("n_at_risk"), k_min),
+                         _show(iv.get("n_events"), k_min),
+                         _show(iv.get("n_censored"), k_min),
+                         f"{iv['survival'] * 100:.1f} %"
+                         if isinstance(iv.get("survival"), (int, float))
+                         else "–",
+                         "–" if lo is None else
+                         f"{lo * 100:.1f} – {hi * 100:.1f} %"])
+    head = (["Grupp", "Intervall", "I riskzonen", "Händelser", "Censurerade",
+             "S(t)", f"{pct} KI"] if sv else
+            ["Group", "Interval", "At risk", "Events", "Censored", "S(t)",
+             f"{pct} CI"])
+    summary = [[name(s), _show(s.get("n"), k_min),
+                _fmt(s.get("median"), 0) if s.get("median") is not None
+                else ("ej nådd" if sv else "not reached"),
+                _fmt(s.get("followed_until"), 0)] for s in strata]
+    tables = [charts.data_table(
+        ["Grupp", "Patienter", "Mediantid", "Kurvan visas till"] if sv else
+        ["Group", "Patients", "Median time", "Curve shown until"], summary,
+        caption="Sammanfattning" if sv else "Summary"),
+        charts.data_table(head, rows,
+                          caption=(f"Intervall om {_fmt(pooled.get('step'), 0)}"
+                                   if sv else
+                                   f"Intervals of {_fmt(pooled.get('step'), 0)}"))]
+    said = []
+    lr = pooled.get("logrank")
+    if isinstance(lr, dict) and len(strata) >= 2:
+        tables.append(charts.data_table(
+            ["Mått" if sv else "Statistic", "Värde" if sv else "Value"],
+            [["χ²", _fmt(lr.get("chi2"))], ["df", _fmt(lr.get("df"))],
+             ["p", _p(lr.get("p"))],
+             ["Jämfört till" if sv else "Compared until",
+              _fmt(lr.get("compared_until"), 0)]],
+            caption="Log-rank-test" if sv else "Log-rank test"))
+        said.append(
+            (f"Log-rank-test: χ² = {_fmt(lr.get('chi2'))} (df "
+             f"{lr.get('df')}, p = {_p(lr.get('p'))}), över tiden som alla "
+             f"grupper täcker (till {_fmt(lr.get('compared_until'), 0)}). "
+             f"Det beskriver om kurvorna skiljer sig, inte varför.") if sv
+            else
+            (f"Log-rank test: χ² = {_fmt(lr.get('chi2'))} (df {lr.get('df')}, "
+             f"p = {_p(lr.get('p'))}), over the time every group covers "
+             f"(until {_fmt(lr.get('compared_until'), 0)}). It describes "
+             f"whether the curves differ, not why."))
+    block["table"] = "".join(tables)
+    block["notes"].append(
+        f"Svansen är avkortad: varje kurva slutar där färre än {k_min} "
+        f"patienter återstår under uppföljning. Tider visas bara som "
+        f"intervall om minst {_fmt(pooled.get('step'), 0)}, och inget "
+        f"intervall visar färre än {k_min} händelser." if sv else
+        f"The tail is truncated: each curve stops where fewer than {k_min} "
+        f"patients remain under follow-up. Times are shown only as intervals "
+        f"of at least {_fmt(pooled.get('step'), 0)}, and no interval shows "
+        f"fewer than {k_min} events.")
+    block["sentence"] = " ".join(said) or None
+
+
+_MV_STATUS = {
+    "suppressed": ("Modellen visas inte: för få patienter för så många "
+                   "variabler, en ja/nej-variabel har för få i någon grupp, "
+                   "eller för få med eller utan utfallet.",
+                   "The model is not shown: too few patients for this many "
+                   "predictors, too few in a yes/no group, or too few with "
+                   "or without the outcome."),
+    "singular": ("Modellen kan inte skattas: de förklarande variablerna "
+                 "hänger för tätt ihop. Ta bort någon av dem.",
+                 "The model cannot be fitted: the predictors are too "
+                 "closely related. Remove one of them."),
+    "non_convergent": ("Modellen konvergerade inte, så inga koefficienter "
+                       "visas. Det händer när en variabel nästan helt "
+                       "skiljer dem med och utan utfallet åt.",
+                       "The fit did not converge, so no coefficients are "
+                       "shown. This happens when a predictor almost "
+                       "separates those with and without the outcome."),
+}
+
+
+def _mv_block(block, pooled, k_min, lang, caption):
+    sv = lang == "sv"
+    status = pooled.get("status")
+    if pooled.get("suppressed") or status != "ok":
+        block["sentence"] = _MV_STATUS.get(status or "suppressed",
+                                           _MV_STATUS["suppressed"])[
+            0 if sv else 1]
+        return
+    logistic = pooled.get("family") == "binomial"
+    pct = _pct_label(pooled.get("ci_level", 0.95))
+    coefs = pooled.get("coefficients") or []
+
+    def label(c):
+        n = c.get("name")
+        return ("Konstant (intercept)" if sv else "Intercept") \
+            if n == "(intercept)" else n
+    rows, marks = [], []
+    for c in coefs:
+        if logistic:
+            rows.append([label(c), _fmt(c.get("beta"), 3),
+                         _fmt(c.get("odds_ratio"), 3),
+                         f"{_fmt(c.get('or_ci_low'), 3)} – "
+                         f"{_fmt(c.get('or_ci_high'), 3)}",
+                         _fmt(c.get("z")), _p(c.get("p"))])
+        else:
+            rows.append([label(c), _fmt(c.get("beta"), 3),
+                         _fmt(c.get("se"), 3),
+                         f"{_fmt(c.get('ci_low'), 3)} – "
+                         f"{_fmt(c.get('ci_high'), 3)}",
+                         _fmt(c.get("t")), _p(c.get("p"))])
+        if c.get("name") == "(intercept)":
+            continue                  # on another scale; it is in the table
+        if logistic:
+            marks.append({"label": label(c), "estimate": c.get("odds_ratio"),
+                          "low": c.get("or_ci_low"),
+                          "high": c.get("or_ci_high")})
+        else:
+            marks.append({"label": label(c), "estimate": c.get("beta"),
+                          "low": c.get("ci_low"), "high": c.get("ci_high")})
+    head = ((["Variabel", "β", "Oddskvot (OR)", f"OR {pct} KI", "z", "p"]
+             if sv else ["Variable", "β", "Odds ratio (OR)", f"OR {pct} CI",
+                         "z", "p"]) if logistic else
+            (["Variabel", "β", "SE", f"{pct} KI", "t", "p"] if sv else
+             ["Variable", "β", "SE", f"{pct} CI", "t", "p"]))
+    if logistic:
+        fit = [["Pseudo-R² (McFadden)", _fmt(pooled.get("pseudo_r2"), 3)],
+               ["Log-likelihood", _fmt(pooled.get("log_lik"))],
+               ["Patienter (n)" if sv else "Patients (n)",
+                _show(pooled.get("n"), k_min)],
+               ["Med utfallet" if sv else "With the outcome",
+                _show(pooled.get("n_events"), k_min)],
+               ["Konvergerade" if sv else "Converged",
+                ("ja" if sv else "yes") if pooled.get("converged")
+                else ("nej" if sv else "no")],
+               ["Iterationer" if sv else "Iterations",
+                _fmt(pooled.get("iterations"))]]
+    else:
+        f_df = pooled.get("f_df") or [None, None]
+        fit = [["R²", _fmt(pooled.get("r2"), 3)],
+               ["Justerat R²" if sv else "Adjusted R²",
+                _fmt(pooled.get("adj_r2"), 3)],
+               [f"F ({_fmt(f_df[0])}, {_fmt(f_df[1])})",
+                _fmt(pooled.get("f_stat"))],
+               ["p (F)", _p(pooled.get("f_p"))],
+               ["Patienter (n)" if sv else "Patients (n)",
+                _show(pooled.get("n"), k_min)]]
+    block["table"] = (
+        charts.data_table(head, rows,
+                          caption="Koefficienter" if sv else "Coefficients")
+        + charts.data_table(["Mått" if sv else "Statistic",
+                             "Värde" if sv else "Value"], fit,
+                            caption="Modellen" if sv else "The model"))
+    block["svg"] = charts.coefficients(
+        marks, title=(("Oddskvoter" if sv else "Odds ratios") if logistic
+                      else ("Koefficienter (β)" if sv
+                            else "Coefficients (β)")),
+        level=pooled.get("ci_level", 0.95),
+        null_value=1.0 if logistic else 0.0, log_scale=logistic,
+        x_label=((("Streckad linje: ingen effekt (OR = 1), logaritmisk skala"
+                   if sv else "Dashed line: no effect (OR = 1), log scale")
+                  if logistic else
+                  ("Streckad linje: ingen effekt (β = 0)" if sv
+                   else "Dashed line: no effect (β = 0)"))),
+        caption=caption)
+    block["sentence"] = (
+        ("Varje variabel är justerad för de andra i modellen. "
+         if sv else "Each predictor is adjusted for the others. ")
+        + ("En regression beskriver hur värdena hänger ihop, inte att det ena "
+           "orsakar det andra." if sv else
+           "A regression describes how the values move together, not that "
+           "one causes the other."))
+    if pooled.get("ridge"):
+        block["notes"].append(
+            "Modellen var nästan singulär; en mycket liten stabilisering "
+            "(ridge) lades till." if sv else
+            "The model was nearly singular; a very small ridge was added.")
+
+
 def _completeness_block(block, pooled, lang):
     miss = pooled.get("missingness") or {}
     head = (("Variabel", "Saknas", "Av", "Andel saknad")
@@ -478,12 +830,18 @@ _TITLES = {
            "correlation": "Samband och regressionslinje",
            "crosstab": "Korstabell", "compare_groups": "Jämförelse av grupper",
            "over_time": "Förlopp över tid",
-           "paired_change": "Förändring före och efter"},
+           "paired_change": "Förändring före och efter",
+           "forest": "Skogsdiagram och sammanvägning",
+           "kaplan_meier": "Överlevnadskurva (Kaplan–Meier)",
+           "multivariable": "Regression med flera variabler"},
     "en": {"describe": "Summary", "histogram": "Distribution",
            "frequency": "Frequencies", "completeness": "Completeness",
            "correlation": "Correlation and regression line",
            "crosstab": "Cross-table", "compare_groups": "Group comparison",
-           "over_time": "Over time", "paired_change": "Before and after"},
+           "over_time": "Over time", "paired_change": "Before and after",
+           "forest": "Forest plot and pooling",
+           "kaplan_meier": "Survival curve (Kaplan–Meier)",
+           "multivariable": "Multivariable regression"},
 }
 
 
@@ -526,8 +884,9 @@ def _result_k(result) -> int:
     return prov.get("effective_k") or prov.get("k_min_applied") or 5
 
 
-def _render_result(result, mode: str, lang: str,
-                   spec: Any = None) -> dict[str, Any]:
+def _render_result(result, mode: str, lang: str, spec: Any = None,
+                   site_names: dict[str, str] | None = None
+                   ) -> dict[str, Any]:
     """Engine output → what a person reads. This is app/ui's whole purpose.
 
     #722 wired two of the seven analysis kinds. #724 wired the rest: every
@@ -614,6 +973,23 @@ def _render_result(result, mode: str, lang: str,
                               getattr(a, "after", None) or "efter", caption)
             elif kind == "completeness":
                 _completeness_block(block, pooled, lang)
+            elif kind == "forest":
+                _forest_block(block, pooled, k_min, lang, caption,
+                              site_names)
+            elif kind == "kaplan_meier":
+                a = _analysis_of(spec, r)
+                _km_block(block, pooled, k_min, lang, caption,
+                          getattr(a, "time", None)
+                          or (r.get("vars") or [None])[0])
+            elif kind == "multivariable":
+                _mv_block(block, pooled, k_min, lang, caption)
+            if kind in ("forest", "kaplan_meier", "multivariable"):
+                # Phase 5b: the engine's own account of what it left out
+                # (a hidden group, a withheld source, a ridge) is part of
+                # the answer, so it is shown on the card, in its words.
+                block["notes"].extend(
+                    n for n in (r.get("notes") or [])
+                    if isinstance(n, str) and n not in block["notes"])
         except Exception as e:                       # noqa: BLE001
             # A renderer that raises must not take the whole page with it —
             # the numbers are still correct and the reader should see them.
@@ -693,8 +1069,14 @@ def _form_page(choices, form=None, error=None, status=200):
         sexes=ch.SEXES, consents=ch.CONSENTS, age_splits=ch.AGE_SPLITS,
         trend_steps=ch.TREND_STEPS, improved=ch.IMPROVED,
         categories=choices.categories(),
+        forest_groups=ch.FOREST_GROUPS, km_steps=ch.KM_STEPS,
+        km_default_step=ch.KM_DEFAULT_STEP, families=ch.FAMILIES,
+        max_predictors=ch.MAX_PREDICTORS, binaries=choices.binaries(),
+        predictors=choices.predictors(),
         chosen_sexes=(form.getlist("sex") if hasattr(form, "getlist")
-                      else [])), status
+                      else []),
+        chosen_predictors=(form.getlist("predictors")
+                           if hasattr(form, "getlist") else [])), status
 
 
 @bp.get("")
@@ -843,7 +1225,10 @@ def ask():
         return _form_page(choices, request.form,
                           "Analysen kunde inte köras just nu. Inget resultat "
                           "visas. Försök igen om en stund.", 502)
-    payload = _render_result(result, mode, "sv", spec)
+    site_names = ({f"clinics[{i}]": choices.clinics.get(c, c)
+                   for i, c in enumerate(spec.clinics)}
+                  if spec.clinics else None)
+    payload = _render_result(result, mode, "sv", spec, site_names)
     if asked["analysis"] in ("describe", "histogram"):
         for b in payload["blocks"]:
             if b["kind"] == "histogram":

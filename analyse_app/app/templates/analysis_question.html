@@ -113,6 +113,89 @@
     </fieldset>
 
     <fieldset>
+      <legend>3b. Skogsdiagram, överlevnadskurva och regression</legend>
+      {% if not binaries %}
+        <p class="muted">Det finns inga ja/nej-svar (kodade 0/1) att välja just nu.
+           Överlevnadskurvan och logistisk regression behöver ett sådant svar.</p>
+      {% endif %}
+      <div class="field">
+        <label for="forest_group">Varje rad i skogsdiagrammet <span class="muted">(skogsdiagram)</span></label>
+        <select id="forest_group" name="forest_group">
+          {% for key, text in forest_groups.items() %}
+            <option value="{{ key }}" {{ 'selected' if (form.get('forest_group') or 'node') == key }}>{{ text }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label for="compare_var">Jämför ja mot nej <span class="muted">(skogsdiagram, valfritt)</span></label>
+        <select id="compare_var" name="compare_var">
+          <option value="">Ingen jämförelse: medelvärde per rad</option>
+          {% for key, b in binaries.items() %}
+            <option value="{{ key }}" {{ 'selected' if form.get('compare_var') == key }}>{{ b.name }}</option>
+          {% endfor %}
+        </select>
+        <span class="muted">Med en jämförelse visar varje rad skillnaden i medelvärde, ja minus nej.</span>
+      </div>
+      <div class="field">
+        <label for="km_event">Händelse <span class="muted">(överlevnadskurva; tiden är mätvärdet ovan, patientens senaste värde)</span></label>
+        <select id="km_event" name="km_event">
+          <option value="">Välj …</option>
+          {% for key, b in binaries.items() %}
+            <option value="{{ key }}" {{ 'selected' if form.get('km_event') == key }}>{{ b.name }}</option>
+          {% endfor %}
+        </select>
+        <span class="muted">1 = händelsen inträffade vid tiden, 0 = patienten följdes så länge utan händelsen.</span>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="km_group">Dela upp kurvan efter <span class="muted">(valfritt)</span></label>
+          <select id="km_group" name="km_group">
+            <option value="">Ingen uppdelning</option>
+            {% for key, cat in categories.items() %}
+              <option value="{{ key }}" {{ 'selected' if form.get('km_group') == key }}>{{ cat.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="km_step">Minsta tidssteg</label>
+          <select id="km_step" name="km_step">
+            {% for st in km_steps %}
+              <option value="{{ st }}" {{ 'selected' if (form.get('km_step') or km_default_step|string) == st|string }}>{{ st }}{{ ' (standard)' if st == km_default_step }}</option>
+            {% endfor %}
+          </select>
+          <span class="muted">I tidens egen enhet, oftast dagar. Källan gör stegen bredare vid behov.</span>
+        </div>
+      </div>
+      <div class="field">
+        <label for="family">Typ av regression <span class="muted">(flera variabler)</span></label>
+        <select id="family" name="family">
+          {% for key, text in families.items() %}
+            <option value="{{ key }}" {{ 'selected' if (form.get('family') or 'gaussian') == key }}>{{ text }}</option>
+          {% endfor %}
+        </select>
+        <span class="muted">Linjär: utfallet är mätvärdet ovan. Logistisk: utfallet väljs nedan.</span>
+      </div>
+      <div class="field">
+        <label for="outcome_binary">Ja/nej-utfall <span class="muted">(logistisk regression)</span></label>
+        <select id="outcome_binary" name="outcome_binary">
+          <option value="">Välj …</option>
+          {% for key, b in binaries.items() %}
+            <option value="{{ key }}" {{ 'selected' if form.get('outcome_binary') == key }}>{{ b.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <span class="label">Förklarande variabler <span class="muted">(regression, 1–{{ max_predictors }})</span></span>
+        <div class="choices" id="predictors">
+          {% for key, p in predictors.items() %}
+            <label class="choice"><input type="checkbox" name="predictors" value="{{ key }}" {{ 'checked' if key in chosen_predictors }}> {{ p.name }}</label>
+          {% endfor %}
+        </div>
+        <span class="muted">Mätvärden räknas som du valt ovan. Ja/nej-svar måste vara kodade 0/1.</span>
+      </div>
+    </fieldset>
+
+    <fieldset>
       <legend>4. Vilka patienter</legend>
       <div class="field">
         <label for="clinic">Klinik</label>

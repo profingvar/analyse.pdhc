@@ -165,6 +165,11 @@ Purpose → flag (`app/node/selection.py::PURPOSE_CONSENT_FLAGS`):
 | `quality_registry` | `quality_followup` |
 | `statistics` | `quality_followup` — confirmed by Martin 2026-12-30: quality follow-up includes statistics (Statistical Process Control; quality follow-up under the Swedish Patient Data Act, PDL) |
 
+Every question from the `/analysis` form, including F8, F11 and F12, is a
+`statistics` question. The form's consent filter can add `research` or
+`quality_followup` as an extra requirement; it never removes the purpose's
+own flag.
+
 ### No scatter, no extremes
 
 Charts never plot one mark per patient. Correlation is shown as a fitted line
@@ -191,6 +196,72 @@ All intervals use Student's t at the spec's `ci_level` (`app/engine/ci.py`).
 | F12 `multivariable` | Gaussian: XᵀX, Xᵀy, yᵀy, Σy → OLS with t-intervals, R², adjusted R², F. Binomial: federated Newton-Raphson (≤ 12 signed rounds) → coefficients, Wald CI, odds ratios, McFadden pseudo-R² | Exact (OLS in one round; logistic equals the pooled MLE); whole node suppressed below max(k, p+2), a 0/1 predictor category below k, or (binomial) events or non-events below k |
 
 Phase 5a details and the exact privacy rules: `docs/analyse/phase5-engine.md`.
+
+### F8: forest plot and meta-analysis
+
+A site is a source (`group_by: node`) or a patient's majority care unit
+(`group_by: clinic`, labelled `clinics[i]` or `clinic-<hash>`, never the
+GUID). Each node sends n, mean and SD per arm, so the same clinic seen by two
+nodes merges exactly. Without `compare_var` the site estimate is the mean,
+with SE = SD/√n. With it, the estimate is mean(1) − mean(0), with the Welch
+SE √(SD₁²/n₁ + SD₀²/n₀). Pooling uses inverse-variance weights
+wᵢ = 1/SEᵢ², as in Cochrane / RevMan:
+
+- fixed effect ŷ = Σwᵢyᵢ / Σwᵢ, SE = 1/√Σwᵢ;
+- Q = Σwᵢ(yᵢ − ŷ)², df = sites − 1, p = P(χ²_df ≥ Q),
+  I² = max(0, (Q − df)/Q)·100;
+- τ² = max(0, (Q − df) / (Σwᵢ − Σwᵢ²/Σwᵢ)) (DerSimonian-Laird), and random
+  effects with wᵢ* = 1/(SEᵢ² + τ²).
+
+A site or arm below max(k, 2) is suppressed. When the patients left out of
+the clinic grouping number 1..k−1, the node withholds every clinic.
+
+### F11: Kaplan-Meier, interval doubling and tail truncation
+
+Exact event times never leave a node. Each node counts, per interval
+[j·w, (j+1)·w) with w = time_step·2ᵐ (m = 0…10), the patients at risk, the
+events and the censored. It picks the smallest m at which, in every stratum
+it can show:
+
+1. the curve stops before the first interval with fewer than k at risk (the
+   **tail truncation**), and
+2. every reported interval has 0 or ≥ k events (at most 512 intervals).
+
+A coarser grid is always an exact union of a finer one. A stratum with fewer
+than k patients, or acceptable at no m, is dropped. If the dropped strata
+together hold 1..k−1 patients, the node withholds the whole curve. The last
+interval's censored count absorbs everyone censored in or after it, so the
+1..k−1 still followed cannot be worked out. The coordinator re-bins every
+node to the widest grid, keeps the intervals every node fully covers, sums
+them and applies rules 1–2 again. From the pooled counts it computes the
+product-limit S(t), the Greenwood SE, the log-log CI (normal quantile,
+clamped to [0, 1], `null` at S = 0 or 1), the median (end of the first
+interval with S ≤ 0.5), and for ≥ 2 strata the log-rank χ². The log-rank uses
+the hypergeometric variance with ties, over the intervals every stratum
+covers.
+
+### F12: multivariable regression
+
+Complete cases only. A whole node is suppressed when n < max(k, p + 2), when
+a 0/1 predictor has 1..k−1 patients in a category, or (binomial) when events
+or non-events number fewer than k.
+
+- **Gaussian, one round.** Each node sends n, XᵀX, Xᵀy, yᵀy and Σy: sufficient
+  statistics that sum across nodes. The coordinator solves the normal
+  equations exactly (pure-Python inverse with partial pivoting on the
+  unit-diagonal-scaled matrix). It reports β, SE, t, p and a Student-t CI on
+  n − p df, plus R², adjusted R², F and p. A singular matrix gives
+  `status: singular`.
+- **Binomial, federated IRLS.** Each round is an ordinary signed spec
+  carrying the current β (zeros in the first round). Every node returns n,
+  n_events, XᵀWX, the score Xᵀ(y − μ) and the log-likelihood at that β. The
+  coordinator sums them and steps β ← β + (XᵀWX)⁻¹·score. The fit has
+  converged when the largest step is below 1e-6, with at most 12 rounds. A
+  singular XᵀWX gets a 1e-6 ridge, which is noted. Otherwise the result is
+  `non_convergent` with no coefficients. The output is β, SE, z, p, a Wald CI
+  (normal quantile), the odds ratio with its CI, McFadden's pseudo-R² =
+  1 − ℓ/ℓ₀, the log-likelihood, n, n_events, converged and iterations. The
+  coefficients equal a fit on the pooled data.
 
 ### F5: exact federated OLS with a confidence band
 
@@ -274,6 +345,25 @@ criterion). Specifics:
 - F9: `index_event` = the measurement itself (day 0 = the patient's first
   value), bins of 7, 30 or 91 days.
 - F10: `before` = first value, `after` = latest value.
+- F8 (Phase 5b): `forest` with `variable` = the measurement, `group_by` ∈
+  {`node`, `clinic`} (form key `forest_group`), optional `compare_var` = a
+  coded answer (`Choices.binaries`, `agg: last`).
+- F11 (Phase 5b): `kaplan_meier` with `time` = the measurement (`agg: last`,
+  the patient's latest recorded follow-up time), `event` = a coded answer
+  (`km_event`, required), optional `group_by` = any category of F3/F6
+  (`km_group`), and `time_step` ∈ {7, 14, 30, 60, 90, 180, 365} (`km_step`;
+  30 is the default and is omitted from the spec).
+- F12 (Phase 5b): `multivariable` with `family` ∈ {`gaussian`, `binomial`}.
+  Gaussian: the outcome is the measurement. Binomial: the outcome is a coded
+  answer (`outcome_binary`). `predictors` are 1–10 distinct keys from
+  `Choices.predictors`: `measure:<guid>` (aggregated by the form's `agg`),
+  `coded:<guid>`, `count:<guid>` and `birth_year`
+  (`demographics.birth_year`). A predictor equal to the outcome is refused.
+  `beta` is never set by the form; the coordinator sets it between rounds.
+- Phase 5b yes/no variables are coded answers only: the form does not recode
+  anything. A coded answer that is not 0/1 is refused by the node's engine
+  and the page reports it. Variable names are made unique (`name (2)`) when
+  two different concepts share a display name.
 - `k_min` ∈ {5, 10, 20}, `ci_level` ∈ {0.90, 0.95, 0.99}; the defaults are
   omitted from the spec so a default question keeps its old hash.
 
@@ -286,6 +376,43 @@ stamp `metadata.anonymity · CI level NN%`. Intervals are read from the
 engine's `ci_low`/`ci_high`/`ci` at the selected level, falling back to `ci95`
 for older results. The deduplication banner (`_analysis_dedup.html`) appears
 when the result has `deduplication`.
+
+Phase 5b cards (`app/routes/analysis.py::_forest_block`, `_km_block`,
+`_mv_block`; charts in `app/ui/charts.py`). On these cards the engine's own
+notes, for example a hidden group or a withheld source, are also listed.
+
+- **F8** `charts.forest`: one row per site with a CI whisker and a square
+  whose side grows with √(weight) (random-effects weight, else fixed). A
+  suppressed site is a labelled row reading `<k`, not a gap. Below the sites
+  come the fixed-effect and DerSimonian-Laird diamonds. A dashed reference
+  line sits at 0 for a mean difference, and at the pooled random-effects mean
+  otherwise. The table has n (per arm), estimate, SE, CI and both weights,
+  then Q, df, p, I² and τ². `insufficient_sites` draws the sites without
+  diamonds and says why. A `clinics[i]` label is shown as the clinic's name
+  on the answer page, and as "Klinik i+1" in a re-rendered SVG export. A
+  clinic not listed in the spec (an unrestricted user asking about all
+  clinics) stays `clinic-<10 hex>`.
+- **F11** `charts.survival`: S(t) from 0 to 100 % as a step function. S is
+  reported at the end of each interval, so the curve holds its level across
+  an interval and steps down at its end. The log-log CI of interval j is
+  shaded from its end to the next step. A tick marks the truncation point,
+  with one colour and dash pattern per stratum, a legend and a dashed 50 %
+  line. There are no censoring marks, because each would be a patient. The
+  tables hold, per stratum: n, median ("ej nådd" if not reached) and "shown
+  until"; per interval: n at risk, events, censored, S(t) and CI; with ≥ 2
+  strata, the log-rank χ², df, p and `compared_until`. A note always states
+  that the tail is truncated below k at risk.
+- **F12** `charts.coefficients`: one row per predictor, without the
+  intercept (which is in the table). Gaussian: β with a null line at 0.
+  Binomial: the odds ratio on a log axis with a null line at 1. The tables:
+  Gaussian β, SE, CI, t, p plus R², adjusted R², F(df₁, df₂), p and n;
+  binomial β, OR, OR CI, z, p plus McFadden pseudo-R², log-likelihood, n,
+  n_events, converged and iterations. `suppressed`, `singular` and
+  `non_convergent` render a sentence and no chart or table.
+
+In synthetic mode a binomial model runs through
+`app/coordinator/iterate.py::run_rounds`, just as `run_distributed` does over
+the wire, so the form's logistic regression converges there too.
 
 ### F13 exports and the `analysis_run` table
 
@@ -313,6 +440,16 @@ same answer in each case), and write an `analyse_audit` row with
   `deduplication`, `notes`. Rerunning `spec` reproduces `spec_hash`.
 - **SVG**: the card's chart re-rendered from the stored result, with the
   anonymity line in `<desc>` and as a `<text class="anonymity">` element.
+
+F8, F11 and F12 need no export code of their own. Their pooled results are
+aggregates by construction: a forest plot's per-site n, mean and SD (each
+over at least k patients), Kaplan-Meier interval counts (each event count 0
+or ≥ k, each at-risk count ≥ k), and model coefficients and fit statistics.
+They flatten into the same CSV keys (for example `random.estimate`,
+`strata[0].intervals[3].survival`, `coefficients[1].odds_ratio`). Per-source
+figures, including the per-source forest and Kaplan-Meier partials, are not
+exported. A logistic model's per-round `next_beta` never reaches a stored
+result.
 
 The UI puts the links inside a `<details>` panel that first states that the
 files contain aggregate, k-anonymised statistics only; no script is needed.
@@ -405,11 +542,24 @@ proxy.
 
 - Resolved 2026-12-30: `statistics` needs `quality_followup` only (see
   Consent, fail-closed).
-- Phase 5a (F8, F11, F12) is engine-only on branch
-  `feat/analyse-phase5a-engine`: not merged, not deployed, and not offered
-  by the `/analysis` form. A node policy that omits `permitted_analyses`
+- Phase 5a (F8, F11, F12 engine) is on `main`. Phase 5b (form, answer view,
+  charts, exports, manuals) is on branch `feat/analyse-phase5b-ui-and-docs`:
+  not merged and not deployed. A node policy that omits `permitted_analyses`
   permits every analysis type, so it would permit the three new types once
   deployed; an operator who wants otherwise must list the permitted types.
+- F11 resolution (found in Phase 5b testing, needs a decision): rule 2
+  (0 or ≥ k events per interval) often forces many doublings, because the
+  interval just before the tail is cut tends to hold 1..k−1 events. The
+  coordinator then re-bins every node to the widest grid, so one such source
+  can reduce the pooled curve to one or two steps. One option is to truncate
+  the tail at that interval instead of widening the grid. That is an engine
+  change and is not made here.
+- F12 categorical predictors: the form offers numeric and 0/1 predictors
+  only. Dummy coding of a category such as sex is not available, because a
+  variable cannot recode values today.
+- The synthetic federation (no nodes configured) has no coded 0/1 answers,
+  so the form cannot ask F11 or a logistic F12 there. The Phase 5b tests use
+  their own synthetic population with coded answers.
 - F13 in the plan mentions a `record.pdhc` disclosure id in the receipt. The
   receipt does not carry one yet: aggregate exports are logged in
   `analyse_audit` but are not sent to record.pdhc as disclosures. Unverified
