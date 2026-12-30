@@ -1,0 +1,21 @@
+{# F13 export panel. The <details> is the confirmation step: the links only
+   appear after the person has opened it and read what the files contain.
+   No script, so it works under any content-security policy. #}
+{% if run_id %}
+<details class="card export">
+  <summary>Exportera resultatet …</summary>
+  <p><strong>Exporten innehåller endast sammanräknad, k-anonymiserad statistik</strong>
+     ({{ anonymity }}). Inga uppgifter om enskilda patienter, inga identiteter och
+     inga pseudonymer. Dolda värden exporteras som &lt;{{ effective_k }}.
+     Export only contains aggregate k-anonymised statistics.</p>
+  <p>
+    <a class="button" href="{{ url_for('analysis.run_export_csv', run_id=run_id) }}" download>Tabeller (CSV)</a>
+    <a class="button" href="{{ url_for('analysis.run_receipt', run_id=run_id) }}" download>Analyskvitto (JSON)</a>
+    {% for b in blocks if b.svg and b.svg.startswith('<svg') %}
+      <a class="button" href="{{ url_for('analysis.run_chart_svg', run_id=run_id, index=b.index) }}" download>Diagram: {{ b.title }} (SVG)</a>
+    {% endfor %}
+  </p>
+  <p class="muted">Exporten gäller just den här körningen och kan hämtas i 24 timmar.
+     Varje export loggas.</p>
+</details>
+{% endif %}

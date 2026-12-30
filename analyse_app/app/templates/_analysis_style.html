@@ -34,4 +34,28 @@
   caption { text-align:left; font-weight:600; padding:.3rem .4rem; }
   svg { max-width:100%; height:auto; }
   summary { cursor:pointer; }
+  /* Phase 4: question form and answer cards */
+  fieldset { border:1px solid var(--border); border-radius:6px; padding:.8rem 1rem;
+             margin:0 0 1rem; }
+  legend { font-weight:700; padding:0 .3rem; }
+  .choices { display:grid; gap:.3rem; }
+  label.choice { font-weight:400; display:flex; gap:.5rem; align-items:flex-start;
+                 margin:0; cursor:pointer; }
+  label.choice input { margin-top:.3rem; }
+  .inline { display:flex; flex-wrap:wrap; gap:.4rem 1.2rem; margin-top:.3rem; }
+  .row { display:flex; flex-wrap:wrap; gap:0 1rem; }
+  .row .field { flex:1 1 12rem; }
+  .label { display:block; font-weight:600; }
+  input[type=number] { width:100%; font:inherit; padding:.45rem; border:1px solid #8a94a0;
+                       border-radius:4px; }
+  .stamp { font-size:.8rem; color:var(--muted); border-top:1px dashed var(--border);
+           margin:.6rem 0 0; padding-top:.35rem; }
+  td.suppressed { background:#efefef; font-style:italic; }
+  td.num { text-align:right; font-variant-numeric:tabular-nums; }
+  td.total, .crosstab tfoot th { font-weight:600; }
+  .crosstab th[scope=row] { font-weight:600; }
+  .dedup { border-left:4px solid var(--primary); background:#eef4fb; padding:.7rem .9rem;
+           border-radius:4px; margin-bottom:1rem; }
+  .export a.button { display:inline-block; margin:.2rem .5rem .2rem 0; padding:.4rem .8rem;
+                     border:1px solid var(--primary); border-radius:4px; text-decoration:none; }
 </style>

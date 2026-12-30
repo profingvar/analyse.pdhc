@@ -77,6 +77,18 @@ class _SynthReader:
         return out
 
 
+#: A synthetic patient's own consent block: everything allowed, nothing
+#: blocked. Present so cohort filters and `federation_sketch` exercise the
+#: node's fail-closed consent gate the same way a v1.0 CDR record does.
+_CONSENT_ALL = {"sparr_active": False, "opt_out_secondary_use": False,
+                "quality_followup": True, "research": True}
+
+
+def _token(source_index: int, patient_index: int) -> str:
+    """Obviously synthetic, and not shaped like a GUID or a personnummer."""
+    return f"synthtok-{source_index:02d}-{patient_index:05d}"
+
+
 def _policy(node_id: str, **over) -> NodePolicy:
     text = (f"node_id: {node_id}\n"
             f"cdr_base_url: http://127.0.0.1:9046\n"
@@ -98,13 +110,16 @@ def build(*, nodes: int = 3, patients: int = 2000, seed: int = 0,
     # this seed (the 4/4/2 k_min split in test_analysis_surface, for one) —
     # so adding a date would silently re-roll every cohort.
     dates = random.Random(seed ^ 0x5A17)
+    # Phase 4: birth year/month for the age filter, from a stream of its own
+    # for the same reason as `dates` above.
+    births = random.Random(seed ^ 0xB127)
     sources: list[SynthSource] = []
     per = max(1, patients // nodes)
 
     for i in range(nodes):
         rows: list[dict[str, Any]] = []
         ids = [f"{PATIENT_PREFIX}{i:02d}{j:05d}" for j in range(per)]
-        for pid in ids:
+        for j, pid in enumerate(ids):
             # A per-patient level plus noise, so a mean is meaningful and an
             # SD is not degenerate.
             level = rnd.gauss(10, 3)
@@ -116,6 +131,14 @@ def build(*, nodes: int = 3, patients: int = 2000, seed: int = 0,
             # offsets differ per patient — which is the property that a
             # cohort-wide zero point would have hidden.
             enrolled = _START + timedelta(days=dates.randrange(365))
+            demo = {"sex": None,
+                    "birth_year": births.randrange(1935, 2006),
+                    "birth_month": births.randrange(1, 13),
+                    # Study-scoped federation token (Phase 3 HLL dedup).
+                    # Every eighth patient is a TRAVELLER: the same person
+                    # in every source, so the sketches overlap by design.
+                    "federation_token": _token(0 if j % 8 == 0 else i, j),
+                    "consent_flags": dict(_CONSENT_ALL)}
             for n in range(rnd.randint(*obs_per_patient)):
                 rows.append({
                     "patient_guid": pid,
@@ -133,7 +156,8 @@ def build(*, nodes: int = 3, patients: int = 2000, seed: int = 0,
                                      ).isoformat() + "Z",
                     "clinic": f"enhet-{i + 1}",
                     "meta": {"author_org": f"org-{i}"},
-                    "demographics": {"sex": rnd.choice(["female", "male"])},
+                    "demographics": {**demo,
+                                     "sex": rnd.choice(["female", "male"])},
                 })
         blocked = {p for p in ids if rnd.random() < blocked_fraction}
         sources.append(SynthSource(node_id=f"cdr{i + 1}", rows=rows,

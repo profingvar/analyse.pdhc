@@ -17,31 +17,35 @@
       påhittade patienter.</div>
   {% endif %}
 
+  {% set summary = asked.analysis in ('describe', 'histogram') %}
   <div class="card">
-    <h2>{{ asked.measure }}</h2>
-    <p class="muted">{{ asked.clinic }} · {{ asked.period }} · {{ asked.agg }} · Enhet: {{ asked.unit }}</p>
-    {% if has_figure %}
-      <p class="answer">{{ blocks[0].sentence }}</p>
-    {% else %}
-      <p class="answer">Det går inte att visa någon siffra för det här valet.</p>
-      <p>Antingen saknas värden, eller så är patienterna för få (färre än {{ k_min }}).
-         Se vad varje källa svarade nedan. En längre period eller fler kliniker kan hjälpa.</p>
+    <h2>{% if summary %}{{ asked.measure }}{% else %}{{ asked.analysis_label }}{% endif %}</h2>
+    <p class="muted">{% if not summary %}{{ asked.about }} · {% endif %}{{ asked.clinic }} · {{ asked.period }} · {{ asked.agg }} · Enhet: {{ asked.unit }}</p>
+    {% if asked.filters %}<p class="muted">Urval: {{ asked.filters|join('; ') }}.</p>{% endif %}
+    {% if summary %}
+      {% if has_figure %}
+        <p class="answer">{{ blocks[0].sentence }}</p>
+      {% else %}
+        <p class="answer">Det går inte att visa någon siffra för det här valet.</p>
+        <p>Antingen saknas värden, eller så är patienterna för få (färre än {{ k_min }}).
+           Se vad varje källa svarade nedan. En längre period eller fler kliniker kan hjälpa.</p>
+      {% endif %}
     {% endif %}
     {% if asked.units|length > 1 %}
       <div class="banner"><strong>Olika enheter.</strong> Mätvärdet är registrerat
         i {{ asked.units|join(', ') }}. Siffran räknar inte om mellan dem, så
         kontrollera innan du använder den.</div>
     {% endif %}
+    <p class="stamp">{{ anonymity }} · CI level {{ ci_label }}</p>
   </div>
 
-  {% for b in blocks[1:] %}
-    <div class="card">
-      <h2>Så fördelar sig patienterna</h2>
-      {% if b.sentence %}<p>{{ b.sentence }}</p>{% endif %}
-      {% if b.svg %}{{ b.svg|safe }}{% endif %}
-      {% if b.table %}<details><summary>Visa som tabell</summary>{{ b.table|safe }}</details>{% endif %}
-    </div>
+  {% include "_analysis_dedup.html" %}
+
+  {% for b in (blocks[1:] if summary else blocks) %}
+    {% include "_analysis_card.html" %}
   {% endfor %}
+
+  {% include "_analysis_export.html" %}
 
   <div class="card">
     <h2>Vad svaret bygger på</h2>

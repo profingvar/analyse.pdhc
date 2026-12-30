@@ -1,0 +1,14 @@
+{# One result card (Phase 4). Expects `b`, and optionally `run_id`. #}
+<section class="card result" id="result-{{ b.index }}">
+  <h2>{{ b.title or b.kind }}</h2>
+  {% if b.sentence %}<p class="sentence">{{ b.sentence }}</p>{% endif %}
+  {% if b.html %}{{ b.html|safe }}{% endif %}
+  {% if b.svg %}{{ b.svg|safe }}{% endif %}
+  {% if b.table %}
+    {% if b.svg %}<details><summary>Visa som tabell</summary>{{ b.table|safe }}</details>
+    {% else %}{{ b.table|safe }}{% endif %}
+  {% endif %}
+  {% if b.notes %}<ul class="notes">{% for n in b.notes %}<li>{{ n }}</li>{% endfor %}</ul>{% endif %}
+  {% if b.exactness %}<p class="muted">{{ b.exactness }}</p>{% endif %}
+  <p class="stamp">{{ b.stamp }}</p>
+</section>

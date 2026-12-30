@@ -30,6 +30,15 @@
   table { width:100%; border-collapse:collapse; font-size:.9rem; }
   td, th { padding:.3rem .4rem; border-bottom:1px solid #eee; text-align:left; }
   svg { max-width:100%; height:auto; }
+  /* Phase 4 */
+  .stamp { font-size:.8rem; color:var(--muted); border-top:1px dashed var(--border);
+           margin:.6rem 0 0; padding-top:.35rem; }
+  td.suppressed { background:#efefef; font-style:italic; }
+  td.num { text-align:right; font-variant-numeric:tabular-nums; }
+  .dedup { border-left:4px solid var(--primary); background:#eef4fb; padding:.7rem .9rem;
+           border-radius:4px; margin-bottom:1rem; }
+  .export a.button { display:inline-block; margin:.2rem .5rem .2rem 0; padding:.4rem .8rem;
+                     border:1px solid var(--primary); border-radius:4px; text-decoration:none; }
 </style>
 </head>
 <body>
@@ -54,17 +63,17 @@
     </div>
   {% endif %}
 
+  <p class="muted">{{ anonymity }} · CI level {{ ci_label }}</p>
+
+  {% include "_analysis_dedup.html" %}
+
   {% for b in blocks %}
-    <div class="card">
-      <h2>{{ b.kind }}</h2>
-      {% if b.sentence %}<p class="sentence">{{ b.sentence }}</p>{% endif %}
-      {% if b.svg %}{{ b.svg|safe }}{% endif %}
-      {% if b.table %}{{ b.table|safe }}{% endif %}
-      {% if b.exactness %}<p class="muted">{{ b.exactness }}</p>{% endif %}
-    </div>
+    {% include "_analysis_card.html" %}
   {% else %}
     <div class="card"><p class="muted">Analysen gav inget resultat.</p></div>
   {% endfor %}
+
+  {% include "_analysis_export.html" %}
 
   <div class="card">
     <h2>Källor</h2>

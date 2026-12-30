@@ -30,6 +30,16 @@ def _fmt(x: Any, dp: int = 1) -> str:
     return f"{x:.{dp}f}"
 
 
+def _level(d: dict[str, Any]) -> tuple[list, int]:
+    """(interval, level in %) — the selected level when the engine stamped
+    one (Phase 3 ``ci`` / ``ci_level``), else the original ``ci95``."""
+    level = d.get("ci_level")
+    ci = d.get("ci") if level is not None else None
+    if ci is None:
+        return (d.get("ci95") or [None, None]), 95
+    return ci, round(float(level) * 100)
+
+
 def describe_sentence(var: str, pooled: dict[str, Any],
                       lang: str = DEFAULT_LANG) -> str:
     if pooled.get("suppressed"):
@@ -37,16 +47,16 @@ def describe_sentence(var: str, pooled: dict[str, Any],
                 if lang == "sv" else
                 "Too few patients to show an average.")
     n, mean = pooled.get("n"), pooled.get("mean")
-    ci = pooled.get("ci95") or [None, None]
+    ci, pct = _level(pooled)
     missing = pooled.get("missing") or 0
     if lang == "sv":
         s = (f"Bland {n} patienter var {var} i genomsnitt {_fmt(mean)} "
-             f"(95 % konfidensintervall {_fmt(ci[0])}–{_fmt(ci[1])}).")
+             f"({pct} % konfidensintervall {_fmt(ci[0])}–{_fmt(ci[1])}).")
         if missing:
             s += (f" {missing} mätningar saknade värde och ingår inte.")
         return s
     s = (f"Among {n} patients, {var} averaged {_fmt(mean)} "
-         f"(95% confidence interval {_fmt(ci[0])}–{_fmt(ci[1])}).")
+         f"({pct}% confidence interval {_fmt(ci[0])}–{_fmt(ci[1])}).")
     if missing:
         s += f" {missing} measurements had no value and are not included."
     return s
@@ -56,15 +66,15 @@ def comparison_sentence(a: str, b: str, comp: dict[str, Any],
                         lang: str = DEFAULT_LANG) -> str:
     """Effect size first, uncertainty second, p-value last if at all."""
     diff = comp.get("difference")
-    ci = comp.get("ci95") or [None, None]
+    ci, pct = _level(comp)
     if lang == "sv":
         return (f"I gruppen {b} var värdet i genomsnitt {_fmt(abs(diff))} "
                 f"{'högre' if (diff or 0) >= 0 else 'lägre'} än i {a} "
-                f"(95 % konfidensintervall {_fmt(ci[0])}–{_fmt(ci[1])}). "
+                f"({pct} % konfidensintervall {_fmt(ci[0])}–{_fmt(ci[1])}). "
                 f"Det beskriver skillnaden mellan grupperna, inte en orsak.")
     return (f"In group {b} the value averaged {_fmt(abs(diff))} "
             f"{'higher' if (diff or 0) >= 0 else 'lower'} than in {a} "
-            f"(95% confidence interval {_fmt(ci[0])}–{_fmt(ci[1])}). "
+            f"({pct}% confidence interval {_fmt(ci[0])}–{_fmt(ci[1])}). "
             f"This describes the difference between the groups, not a cause.")
 
 
@@ -102,6 +112,37 @@ def _strength(r: Any, lang: str) -> str:
     if lang == "sv":
         return f"{word} samband, {'samma' if (r or 0) >= 0 else 'motsatt'} riktning"
     return f"{word}, {'same' if (r or 0) >= 0 else 'opposite'} direction"
+
+
+def paired_change_sentence(before: str, after: str, pooled: dict[str, Any],
+                           lang: str = DEFAULT_LANG) -> str:
+    """F10. Size of the change and its interval first; direction counts only
+    when they could be published."""
+    if pooled.get("suppressed"):
+        return ("För få patienter har både ett före- och ett eftervärde för "
+                "att visa en förändring." if lang == "sv" else
+                "Too few patients have both a before and an after value to "
+                "show a change.")
+    ci, pct = _level(pooled)
+    m = pooled.get("mean_change")
+    n = pooled.get("n")
+    if lang == "sv":
+        s = (f"Bland {n} patienter med båda värdena ändrades värdet i "
+             f"genomsnitt med {_fmt(m, 2)} från {before} till {after} "
+             f"({pct} % konfidensintervall {_fmt(ci[0], 2)}–{_fmt(ci[1], 2)}).")
+        imp = pooled.get("pct_improved")
+        if isinstance(imp, (int, float)):
+            s += f" {imp:.0f} % av patienterna förbättrades."
+        s += " En förändring över tid säger inte i sig varför den skedde."
+        return s
+    s = (f"Among {n} patients with both values, the value changed on average "
+         f"by {_fmt(m, 2)} from {before} to {after} "
+         f"({pct}% confidence interval {_fmt(ci[0], 2)}–{_fmt(ci[1], 2)}).")
+    imp = pooled.get("pct_improved")
+    if isinstance(imp, (int, float)):
+        s += f" {imp:.0f}% of patients improved."
+    s += " A change over time does not by itself say why it happened."
+    return s
 
 
 def exactness_sentence(exactness: str, lang: str = DEFAULT_LANG) -> str:

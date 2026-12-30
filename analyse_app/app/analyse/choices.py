@@ -23,6 +23,48 @@ AGGS = {"mean": "Genomsnittet av patientens värden",
 #: "Has a value", for a measurement that may also be negative.
 _ANY_VALUE = -1e12
 
+# ── Phase 4: every Release 1 question, in plain words ─────────────────
+#
+# The person picks a QUESTION, never a statistical test. Each key maps to one
+# engine analysis; the builder below writes the spec. F-numbers are the
+# renovation plan's (pdhc-knowledge/architecture/analyse-renovation-plan.md).
+
+#: key -> (label shown in the form, F-number). Ordered as the form shows them.
+ANALYSES: dict[str, tuple[str, str]] = {
+    "describe": ("Sammanfattning: medelvärde och spridning", "F1"),
+    "histogram": ("Fördelning: hur värdena fördelar sig", "F2"),
+    "frequency": ("Andelar per svarsalternativ", "F3"),
+    "completeness": ("Täckning: hur många som har värden", "F4"),
+    "correlation": ("Samband mellan två mätvärden, med regressionslinje", "F5"),
+    "crosstab": ("Korstabell: två svar mot varandra", "F6"),
+    "compare_groups": ("Jämför åldersgrupper", "F7"),
+    "over_time": ("Förlopp över tid", "F9"),
+    "paired_change": ("Förändring hos samma patienter: före och efter", "F10"),
+}
+
+#: Anonymity thresholds on offer. A node always applies at least its own
+#: floor, so asking for 5 at a node whose floor is 10 still gives 10.
+K_LEVELS = (5, 10, 20)
+#: Confidence levels on offer (the spec accepts exactly these).
+CI_LEVELS = {"0.90": 0.90, "0.95": 0.95, "0.99": 0.99}
+SEXES = {"female": "Kvinna", "male": "Man", "other": "Annat",
+         "unknown": "Okänt"}
+CONSENTS = {"quality_followup": "Kvalitetsuppföljning",
+            "research": "Forskning"}
+#: Age split for "compare age groups", in whole years.
+AGE_SPLITS = (40, 50, 65, 75, 80)
+#: Time-trend steps: key -> (label, bin_days, range_days).
+TREND_STEPS = {
+    "week": ("Per vecka, 12 veckor", 7, (0, 84)),
+    "month": ("Per månad, 12 månader", 30, (0, 360)),
+    "quarter": ("Per kvartal, 2 år", 91, (0, 728)),
+}
+IMPROVED = {"": "Ange inte", "lower": "Lägre värde är bättre",
+            "higher": "Högre värde är bättre"}
+
+#: Categorical variable that every source can answer.
+SEX_CATEGORY = "sex"
+
 
 class BadChoice(ValueError):
     """A choice that was not on offer. The text is shown to the person."""
@@ -37,6 +79,27 @@ class Choices:
     unrestricted: bool = False
     #: Sources that could not say what they hold.
     silent: list[str] = field(default_factory=list)
+    #: Phase 4 — coded (unit-less) answers, {concept guid: {"name": ...}}.
+    coded: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def categories(self) -> dict[str, dict[str, Any]]:
+        """What a frequency or a cross-table can be about.
+
+        Sex, every coded answer, and for each measurement the NUMBER of
+        times it was recorded per patient — a whole number with few
+        values, which is what makes it a category ("how many follow-up
+        measurements did each patient get?").
+        """
+        out: dict[str, dict[str, Any]] = {
+            SEX_CATEGORY: {"name": "Kön", "from": "demographics.sex",
+                           "agg": None}}
+        for guid, m in self.coded.items():
+            out[f"coded:{guid}"] = {"name": m["name"], "from": guid,
+                                    "agg": "last"}
+        for guid, m in self.measures.items():
+            out[f"count:{guid}"] = {"name": f"Antal mätningar av {m['name']}",
+                                    "from": guid, "agg": "count"}
+        return out
 
 
 def periods(first_year: int, now: datetime) -> dict[str, dict[str, Any]]:
@@ -86,15 +149,20 @@ def load(config, sources: list[str], own: dict[str, str] | None) -> Choices:
                 if r.ok and isinstance(r.body, dict)}
 
     concepts: dict[str, dict[str, Any]] = {}
+    coded: dict[str, str | None] = {}
     held: set[str] = set()
     years: list[int] = []
     for body in answered.values():
         held |= {c for c in body.get("clinics") or [] if c}
         for c in body.get("concepts") or []:
             guid = c.get("concept_guid")
+            if c.get("binding") != "plan_concept" or not guid:
+                continue
             # An average needs a number, and a number here has a unit. Coded
-            # answers (yes/no, scales without a unit) are not offered yet.
-            if c.get("binding") != "plan_concept" or not guid or not c.get("units"):
+            # answers (yes/no, scales without a unit) are offered as
+            # categories instead (Phase 4: frequency and cross-table).
+            if not c.get("units"):
+                coded.setdefault(guid, c.get("display"))
                 continue
             e = concepts.setdefault(guid, {
                 "binding": "plan_concept", "concept_guid": guid,
@@ -118,6 +186,9 @@ def load(config, sources: list[str], own: dict[str, str] | None) -> Choices:
             "name": name,
             "unit": max(sorted(e["units"]), key=e["units"].get),
             "units": sorted(e["units"])}
+    for guid, name in coded.items():
+        if guid not in concepts:
+            out.coded[guid] = {"name": name or f"Okänt svar {guid[:8]}"}
     wanted = dict(own) if own is not None else {c: "" for c in held}
     if any(not n for n in wanted.values()):
         names = clinic_names(config.get("SSO_BASE_URL") or "")
@@ -127,8 +198,81 @@ def load(config, sources: list[str], own: dict[str, str] | None) -> Choices:
     return out
 
 
+def _one_of(value, allowed, message):
+    if value not in allowed:
+        raise BadChoice(message)
+    return value
+
+
+def _optional_int(form, key, lo, hi, message) -> int | None:
+    raw = (form.get(key) or "").strip()
+    if not raw:
+        return None
+    try:
+        v = int(raw)
+    except ValueError:
+        raise BadChoice(message) from None
+    if not lo <= v <= hi:
+        raise BadChoice(message)
+    return v
+
+
+def _getlist(form, key) -> list[str]:
+    if hasattr(form, "getlist"):
+        return [v for v in form.getlist(key) if v]
+    v = form.get(key)
+    if v is None:
+        return []
+    return [x for x in (v if isinstance(v, (list, tuple)) else [v]) if x]
+
+
+def _filters(form) -> tuple[dict[str, Any] | None, list[str]]:
+    """The constrained cohort filters, and the same in words."""
+    out: dict[str, Any] = {}
+    said: list[str] = []
+    age_min = _optional_int(form, "age_min", 0, 120,
+                            "Ange en lägsta ålder mellan 0 och 120.")
+    age_max = _optional_int(form, "age_max", 0, 120,
+                            "Ange en högsta ålder mellan 0 och 120.")
+    if age_min is not None and age_max is not None and age_min > age_max:
+        raise BadChoice("Lägsta ålder får inte vara högre än högsta ålder.")
+    if age_min is not None:
+        out["age_min"] = age_min
+    if age_max is not None:
+        out["age_max"] = age_max
+    if age_min is not None or age_max is not None:
+        said.append(f"ålder {'' if age_min is None else age_min}–"
+                    f"{'' if age_max is None else age_max} år")
+    sexes = _getlist(form, "sex")
+    for v in sexes:
+        _one_of(v, SEXES, "Välj kön bland alternativen.")
+    if sexes and set(sexes) != set(SEXES):
+        out["sex"] = sorted(set(sexes))
+        said.append("kön: " + ", ".join(SEXES[v].lower() for v in out["sex"]))
+    consent = form.get("consent") or ""
+    if consent:
+        out["consent"] = _one_of(consent, CONSENTS,
+                                 "Välj ett samtyckesändamål i listan.")
+        said.append(f"samtycke till {CONSENTS[consent].lower()}")
+    completeness = _optional_int(
+        form, "min_completeness", 0, 100,
+        "Ange lägsta täckning som en procentsats mellan 0 och 100.")
+    if completeness:
+        out["min_completeness"] = completeness / 100.0
+        said.append(f"minst {completeness} % av mätvärdena registrerade")
+    return (out or None), said
+
+
 def build(form, choices: Choices, sources: list[str]) -> tuple[dict, dict]:
-    """(spec, the question in words). Raises BadChoice."""
+    """(spec, the question in words). Raises BadChoice.
+
+    Phase 4: every Release 1 question (F1–F7, F9, F10), the anonymity level,
+    the confidence level, the constrained cohort filters and travelling-
+    patient deduplication. A form without the Phase 4 fields builds exactly
+    the spec it built before.
+    """
+    analysis = _one_of(form.get("analysis") or "describe", ANALYSES,
+                       "Välj en fråga i listan.")
     measure = choices.measures.get(form.get("measure") or "")
     if measure is None:
         raise BadChoice("Välj ett mätvärde i listan.")
@@ -141,6 +285,16 @@ def build(form, choices: Choices, sources: list[str]) -> tuple[dict, dict]:
     agg = form.get("agg") or "mean"
     if agg not in AGGS:
         raise BadChoice("Välj hur flera värden ska räknas.")
+    try:
+        k_min = int(form.get("k_min") or K_LEVELS[0])
+    except ValueError:
+        k_min = -1
+    _one_of(k_min, K_LEVELS, "Välj en anonymitetsnivå i listan.")
+    ci_key = form.get("ci_level") or "0.95"
+    ci_level = CI_LEVELS.get(_one_of(ci_key, CI_LEVELS,
+                                     "Välj en konfidensnivå i listan."))
+    filters, filter_words = _filters(form)
+    dedup = (form.get("dedup") or "") in ("1", "on", "true")
 
     if clinic != ALL:
         clinics, where = [clinic], choices.clinics[clinic]
@@ -151,20 +305,146 @@ def build(form, choices: Choices, sources: list[str]) -> tuple[dict, dict]:
         where = ("Alla mina kliniker" if len(clinics) > 1
                  else choices.clinics[clinics[0]])
     guid, name = form["measure"], measure["name"]
+    variables: list[dict[str, Any]] = [{"name": name, "from": guid,
+                                        "agg": agg}]
+    analyses: list[dict[str, Any]]
+    extra: dict[str, Any] = {}
+    about = name
+
+    if analysis in ("describe", "histogram"):
+        # The histogram's intervals come from the published mean and spread,
+        # so the route asks a second question once it has them (see
+        # routes/analysis.py::ask). Both questions are logged.
+        analyses = [{"type": "describe", "vars": [name]}]
+    elif analysis == "completeness":
+        analyses = [{"type": "completeness"}]
+        other = choices.measures.get(form.get("measure2") or "")
+        if other is not None and form["measure2"] != guid:
+            n2 = other["name"] if other["name"] != name \
+                else f"{other['name']} ({form['measure2'][:8]})"
+            variables.append({"name": n2, "from": form["measure2"],
+                              "agg": agg})
+            about = f"{name} och {n2}"
+    elif analysis == "correlation":
+        other_key = form.get("measure2") or ""
+        other = choices.measures.get(other_key)
+        if other is None:
+            raise BadChoice("Välj ett andra mätvärde att jämföra med.")
+        if other_key == guid:
+            # The same measurement twice: each patient's first value against
+            # their latest. Two names, or the spec would refuse the pair.
+            variables = [
+                {"name": f"{name}, första värdet", "from": guid,
+                 "agg": "first"},
+                {"name": f"{name}, senaste värdet", "from": guid,
+                 "agg": "last"}]
+        else:
+            n2 = other["name"] if other["name"] != name \
+                else f"{other['name']} ({other_key[:8]})"
+            variables.append({"name": n2, "from": other_key, "agg": agg})
+        analyses = [{"type": "correlation", "method": "pearson",
+                     "vars": [variables[0]["name"], variables[1]["name"]]}]
+        about = f"{variables[0]['name']} och {variables[1]['name']}"
+    elif analysis in ("frequency", "crosstab"):
+        cats = choices.categories()
+        first = cats.get(form.get("category") or "")
+        if first is None:
+            raise BadChoice("Välj vad som ska räknas i listan.")
+        picked = [first]
+        if analysis == "crosstab":
+            second = cats.get(form.get("category2") or "")
+            if second is None:
+                raise BadChoice("Välj ett andra svar till korstabellen.")
+            if form.get("category2") == form.get("category"):
+                raise BadChoice("Välj två olika svar till korstabellen.")
+            picked.append(second)
+        for c in picked:
+            var = {"name": c["name"], "from": c["from"]}
+            if c["agg"]:
+                var["agg"] = c["agg"]
+            if all(v["name"] != c["name"] for v in variables):
+                variables.append(var)
+        if analysis == "frequency":
+            analyses = [{"type": "frequency", "vars": [first["name"]]}]
+            about = first["name"]
+        else:
+            analyses = [{"type": "crosstab", "row": first["name"],
+                         "col": picked[1]["name"]}]
+            about = f"{first['name']} mot {picked[1]['name']}"
+    elif analysis == "compare_groups":
+        try:
+            split = int(form.get("split_age") or 65)
+        except ValueError:
+            split = -1
+        _one_of(split, AGE_SPLITS, "Välj en åldersgräns i listan.")
+        ref_year = (int(period["range"][1][:4]) if period["range"]
+                    else datetime.now().year)
+        born = "födelseår"
+        variables.append({"name": born, "from": "demographics.birth_year"})
+        # Age in whole years from the birth year alone: someone born in
+        # ref_year - split turns `split` during that year. The node's age
+        # FILTER uses the birth month as well; this split is coarser on
+        # purpose, since it only labels two groups.
+        extra["groups"] = [
+            {"name": f"Under {split} år",
+             "where": {born: {"gt": ref_year - split}}},
+            {"name": f"{split} år och äldre",
+             "where": {born: {"lte": ref_year - split}}}]
+        analyses = [{"type": "compare_groups", "vars": [name]}]
+        about = f"{name}, under och över {split} år"
+    elif analysis == "over_time":
+        step = _one_of(form.get("trend_step") or "month", TREND_STEPS,
+                       "Välj ett tidssteg i listan.")
+        _, bin_days, rng = TREND_STEPS[step]
+        # Day 0 is each patient's own first measurement of this value.
+        extra["index_event"] = {"observation": guid}
+        analyses = [{"type": "over_time", "var": name, "bin_days": bin_days,
+                     "range_days": list(rng)}]
+        about = f"{name}, {TREND_STEPS[step][0].lower()}"
+    else:                                          # paired_change
+        improved = _one_of(form.get("improved_when") or "", IMPROVED,
+                           "Välj vilken riktning som är bättre.")
+        before, after = f"{name}, första värdet", f"{name}, senaste värdet"
+        variables = [{"name": before, "from": guid, "agg": "first"},
+                     {"name": after, "from": guid, "agg": "last"}]
+        a: dict[str, Any] = {"type": "paired_change", "before": before,
+                             "after": after}
+        if improved:
+            a["improved_when"] = improved
+        analyses = [a]
+        about = f"{name}: första mot senaste värdet"
+
+    label = ANALYSES[analysis][0]
     spec: dict[str, Any] = {
-        "title": f"{name}: {where}, {period['label'].lower()}",
+        "title": f"{label}. {about}: {where}, {period['label'].lower()}",
         "purpose": "statistics", "sources": list(sources),
         "cohort": {"include": [
             {"observation": guid, "op": ">=", "value": _ANY_VALUE}]},
-        "variables": [{"name": name, "from": guid, "agg": agg}],
-        "analyses": [{"type": "describe", "vars": [name]}]}
+        "variables": variables,
+        "analyses": analyses, **extra}
+    if analysis == "describe" and form.get("analysis") is None:
+        # The original one-measure form: keep its title, and so its hash.
+        spec["title"] = f"{name}: {where}, {period['label'].lower()}"
     if clinics is not None:
         spec["clinics"] = clinics
     if period["range"]:
         spec["period"] = dict(zip(("from", "to"), period["range"]))
+    if k_min != K_LEVELS[0]:
+        spec["k_min"] = k_min
+    if ci_level != 0.95:
+        spec["ci_level"] = ci_level
+    if filters:
+        spec["filters"] = filters
+    if dedup:
+        spec["linkage"] = "federation_sketch"
     return spec, {"measure": name, "unit": measure["unit"],
                   "units": measure["units"], "clinic": where,
-                  "period": period["label"], "agg": AGGS[agg]}
+                  "period": period["label"], "agg": AGGS[agg],
+                  "analysis": analysis, "analysis_label": label,
+                  "f_number": ANALYSES[analysis][1], "about": about,
+                  "k_min": k_min, "ci_level": ci_level,
+                  "ci_percent": f"{round(ci_level * 100)} %",
+                  "filters": filter_words, "dedup": dedup}
 
 
 def bins_for(mean, sd) -> dict[str, Any] | None:

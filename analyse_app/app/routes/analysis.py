@@ -44,7 +44,7 @@ from app.services.role_guards import (
     follow_up_required, may_analyse_all, own_clinics, researcher_required,
 )
 from app.spec.models import AnalysisSpec
-from app.privacy.disclosure import SUPPRESSED
+from app.privacy.disclosure import SUPPRESSED, anonymity_caption
 from app.ui import charts, recipes, sentences
 
 bp = Blueprint("analysis", __name__, url_prefix="/analysis")
@@ -139,9 +139,51 @@ def _show(v: Any, k_min: int) -> Any:
     return f"<{k_min}" if v == SUPPRESSED else v
 
 
+def _pct_label(level: Any) -> str:
+    return f"{round(float(level) * 100)}%" if isinstance(level, (int, float)) \
+        else "95%"
+
+
+def _stamp(r: dict[str, Any], k_min: int, ci_level: Any) -> str:
+    """The line every card, chart, table and export carries (plan §4):
+    the anonymity threshold the figures were released under, and the
+    confidence level of every interval on the card."""
+    meta = r.get("metadata") or {}
+    caption = meta.get("anonymity") or anonymity_caption(k_min)
+    return f"{caption} · CI level {_pct_label(meta.get('ci_level', ci_level))}"
+
+
 def _block(kind: str) -> dict[str, Any]:
     return {"kind": kind, "svg": None, "table": None, "sentence": None,
-            "notes": [], "exactness": None}
+            "notes": [], "exactness": None, "html": None, "stamp": None,
+            "title": None, "index": None}
+
+
+def _fmt(v: Any, dp: int = 2) -> str:
+    if v is None:
+        return "–"
+    if isinstance(v, str):
+        return v
+    if isinstance(v, float):
+        return f"{v:.{dp}f}"
+    return str(v)
+
+
+def _p(v: Any) -> str:
+    if not isinstance(v, (int, float)):
+        return "–"
+    return "< 0.001" if v < 0.001 else f"{v:.3f}"
+
+
+def _interval(d: dict[str, Any]) -> tuple[Any, Any]:
+    """The interval at the run's level, falling back to the original ci95
+    (results from before Phase 3, and engines that only compute 95 %)."""
+    lo, hi = d.get("ci_low"), d.get("ci_high")
+    if lo is None and d.get("ci"):
+        lo, hi = d["ci"]
+    if lo is None:
+        lo, hi = (d.get("ci95") or [None, None])
+    return lo, hi
 
 
 def _freq_block(block, pooled, k_min, lang):
@@ -157,7 +199,8 @@ def _freq_block(block, pooled, k_min, lang):
     cross = pooled.get("cross")
     head = ("Grupp", "Patienter") if lang == "sv" else ("Group", "Patients")
     block["table"] = charts.data_table(
-        list(head), [[k, _show(v, k_min)] for k, v in counts.items()],
+        list(head), [[_label(k, lang), _show(v, k_min)]
+                     for k, v in counts.items()],
         caption="Frekvens" if lang == "sv" else "Frequency")
     if any(v == SUPPRESSED for v in counts.values()):
         block["sentence"] = sentences.suppression_sentence(k_min, lang)
@@ -165,44 +208,170 @@ def _freq_block(block, pooled, k_min, lang):
         block["sentence"] = None
 
 
-def _corr_block(block, pooled, lang):
-    lines = []
+def _corr_block(block, pooled, k_min, lang, caption):
+    """F5: per pair, the sentence, the exact OLS statistics and the fitted
+    line with its confidence band. Never a scatter."""
+    lines, tables, svgs = [], [], []
     for pair, stats in pooled.items():
         a, _, b = str(pair).partition("|")
+        fit = stats.get("regression") if isinstance(stats, dict) else None
+        if fit:
+            a, b = fit.get("x", a), fit.get("y", b)
         lines.append(sentences.correlation_sentence(a, b or pair, stats, lang))
+        if not isinstance(stats, dict) or stats.get("suppressed") or not fit:
+            continue
+        pct = _pct_label(fit.get("ci_level"))
+        lo, hi = fit.get("slope_ci") or [None, None]
+        rows = [
+            ["n" if lang == "en" else "Patienter (n)", _show(fit.get("n"), k_min)],
+            ["Lutning (slope)" if lang == "sv" else "Slope", _fmt(fit.get("slope"), 3)],
+            [f"Lutningens {pct} KI" if lang == "sv" else f"Slope {pct} CI",
+             f"{_fmt(lo, 3)} – {_fmt(hi, 3)}"],
+            ["Skärningspunkt (intercept)" if lang == "sv" else "Intercept",
+             _fmt(fit.get("intercept"), 3)],
+            ["r", _fmt(fit.get("r"), 3)],
+            ["R²", _fmt(fit.get("r_squared"), 3)],
+            ["p (lutning)" if lang == "sv" else "p (slope)", _p(fit.get("p_value"))],
+        ]
+        tables.append(charts.data_table(
+            ["Mått" if lang == "sv" else "Statistic",
+             "Värde" if lang == "sv" else "Value"], rows,
+            caption=f"{b} mot {a}" if lang == "sv" else f"{b} on {a}"))
+        svgs.append(charts.regression(
+            fit, title=f"{b} mot {a}" if lang == "sv" else f"{b} on {a}",
+            x_label=a, y_label=b, caption=caption))
     block["sentence"] = " ".join(lines) if lines else None
+    block["svg"] = "".join(svgs) or None
+    block["table"] = "".join(tables) or None
 
 
-def _compare_block(block, pooled, k_min, lang):
+#: Category labels a reader should not have to translate.
+_LABELS_SV = {"female": "Kvinna", "male": "Man", "other": "Annat",
+              "unknown": "Okänt", "(missing)": "(saknas)"}
+
+
+def _label(v: Any, lang: str) -> str:
+    return _LABELS_SV.get(str(v), str(v)) if lang == "sv" else str(v)
+
+
+def _natural(labels: list) -> list[int]:
+    """Index order that puts "2" before "10". The engine sorts labels as
+    text, which is right for its own bookkeeping and wrong for a reader."""
+    def key(i):
+        v = str(labels[i])
+        try:
+            return (0, float(v), "")
+        except ValueError:
+            return (1, 0.0, v.lower())
+    return sorted(range(len(labels)), key=key)
+
+
+def _crosstab_html(pooled, k_min, lang) -> str:
+    """F6: the contingency table itself, hidden cells marked as hidden."""
+    import html as _h
+    rows0, cols0 = pooled.get("rows") or [], pooled.get("cols") or []
+    cells0 = pooled.get("cells") or []
+    rt0, ct0 = pooled.get("row_totals") or [], pooled.get("col_totals") or []
+    ri, ci = _natural(rows0), _natural(cols0)
+    rows = [_label(rows0[i], lang) for i in ri]
+    cols = [_label(cols0[j], lang) for j in ci]
+    cells = [[cells0[i][j] for j in ci] for i in ri]
+    rt = [rt0[i] for i in ri if i < len(rt0)]
+    ct = [ct0[j] for j in ci if j < len(ct0)]
+    total = "Totalt" if lang == "sv" else "Total"
+
+    def td(v, cls=""):
+        if v == SUPPRESSED:
+            return (f'<td class="suppressed" title="dolt: färre än {k_min} '
+                    f'patienter eller skyddar en annan dold cell">'
+                    f'&lt;{k_min}</td>')
+        return f'<td class="num{cls}">{_h.escape(_fmt(v))}</td>'
+
+    head = "".join(f'<th scope="col">{_h.escape(str(c))}</th>' for c in cols)
+    body = []
+    for i, r in enumerate(rows):
+        row = "".join(td(cells[i][j]) for j in range(len(cols)))
+        body.append(f'<tr><th scope="row">{_h.escape(str(r))}</th>{row}'
+                    f'{td(rt[i] if i < len(rt) else None, " total")}</tr>')
+    foot = "".join(td(v, " total") for v in ct)
+    return (f'<table class="figures crosstab"><caption>'
+            f'{"Korstabell" if lang == "sv" else "Cross-table"}</caption>'
+            f'<thead><tr><td></td>{head}<th scope="col">{total}</th></tr></thead>'
+            f'<tbody>{"".join(body)}</tbody>'
+            f'<tfoot><tr><th scope="row">{total}</th>{foot}'
+            f'{td(pooled.get("n"), " total")}</tr></tfoot></table>')
+
+
+def _crosstab_block(block, pooled, k_min, lang):
+    if pooled.get("suppressed"):
+        block["sentence"] = (
+            "Tabellen visas inte: för få patienter har svarat på båda frågorna."
+            if lang == "sv" else
+            "The table is not shown: too few patients answered both.")
+        return
+    block["html"] = _crosstab_html(pooled, k_min, lang)
+    said = []
+    chi = pooled.get("chi_square")
+    if chi:
+        said.append(
+            (f"Chi-två = {chi['statistic']:.2f} (frihetsgrader {chi['dof']}, "
+             f"p = {_p(chi['p_value'])}), Cramérs V = "
+             f"{_fmt(chi.get('cramers_v'), 2)}. Det beskriver hur långt "
+             f"tabellen ligger från att svaren är oberoende, inte varför.")
+            if lang == "sv" else
+            (f"Chi-square = {chi['statistic']:.2f} (df {chi['dof']}, "
+             f"p = {_p(chi['p_value'])}), Cramér's V = "
+             f"{_fmt(chi.get('cramers_v'), 2)}. It describes how far the "
+             f"table is from independence, not why."))
+    elif pooled.get("primary_suppressed"):
+        said.append(
+            "Chi-två och Cramérs V visas inte (withheld due to cell "
+            "suppression): med dolda celler skulle testet kunna användas "
+            "för att räkna ut dem." if lang == "sv" else
+            "Chi-square and Cramér's V withheld due to cell suppression.")
+    if pooled.get("primary_suppressed") or pooled.get("secondary_suppressed"):
+        said.append(sentences.suppression_sentence(k_min, lang))
+    block["sentence"] = " ".join(said) or None
+
+
+def _compare_block(block, pooled, k_min, lang, caption=None):
     groups = pooled.get("groups") or {}
     comps = pooled.get("comparisons") or {}
-    head = (("Grupp", "Patienter", "Medel", "95 % KI")
-            if lang == "sv" else ("Group", "Patients", "Mean", "95% CI"))
-    rows = []
+    pct = _pct_label(pooled.get("ci_level", 0.95))
+    head = (("Grupp", "Patienter", "Medel", f"{pct} KI")
+            if lang == "sv" else ("Group", "Patients", "Mean", f"{pct} CI"))
+    rows, marks = [], []
     for name, g in groups.items():
-        ci = g.get("ci95") or [None, None]
+        lo, hi = _interval(g)
         rows.append([name, _show(g.get("n"), k_min),
                      None if g.get("mean") is None else round(g["mean"], 2),
-                     "" if ci[0] is None
-                     else f"{ci[0]:.2f}–{ci[1]:.2f}"])
+                     "" if lo is None else f"{lo:.2f}–{hi:.2f}"])
+        marks.append({"label": name, "estimate": g.get("mean"),
+                      "low": lo, "high": hi,
+                      "note": "dolt" if lang == "sv" else "hidden"})
     if rows:
         block["table"] = charts.data_table(
             list(head), rows,
             caption="Grupper" if lang == "sv" else "Groups")
+        block["svg"] = charts.intervals(
+            marks, title=("Medelvärde per grupp" if lang == "sv"
+                          else "Mean per group"),
+            level=pooled.get("ci_level", 0.95), caption=caption)
     said = []
     for pair, comp in comps.items():
         a, _, b = str(pair).partition(" vs ")
         said.append(sentences.comparison_sentence(a, b or pair, comp, lang))
     if pooled.get("suppressed") or any(
-            g.get("suppressed") for g in groups.values()):
+            isinstance(g, dict) and g.get("suppressed")
+            for g in groups.values()):
         said.append(sentences.suppression_sentence(k_min, lang))
     block["sentence"] = " ".join(said) if said else None
 
 
-def _over_time_block(block, pooled, k_min, lang, title) -> None:
+def _over_time_block(block, pooled, k_min, lang, title, caption=None) -> None:
     points = []
     for b in pooled["bins"]:
-        lo, hi = b.get("ci95") or (None, None)
+        lo, hi = _interval(b)
         point = {"mean": b["mean"]}
         if lo is not None:
             point.update(ci_low=lo, ci_high=hi)
@@ -210,18 +379,77 @@ def _over_time_block(block, pooled, k_min, lang, title) -> None:
     block["svg"] = charts.curve(
         [{"name": "", "points": points}], title=title,
         x_label=("dagar sedan indexhändelse" if lang == "sv"
-                 else "days since index event"))
+                 else "days since index event"), caption=caption)
 
     def cell(v):
         return "" if v is None else (
             f"{v:.2f}" if isinstance(v, float) else _show(v, k_min))
-    head = (("Period", "Patienter", "Medelvärde") if lang == "sv"
-            else ("Period", "Patients", "Mean"))
+    pct = _pct_label(pooled.get("ci_level", 0.95))
+    head = (("Period", "Patienter", "Medelvärde", f"{pct} KI") if lang == "sv"
+            else ("Period", "Patients", "Mean", f"{pct} CI"))
+
+    def ci_cell(b):
+        lo, hi = _interval(b)
+        return "" if lo is None else f"{lo:.2f}–{hi:.2f}"
     block["table"] = charts.data_table(
-        list(head), [[b["label"], cell(b["n"]), cell(b["mean"])]
+        list(head), [[b["label"], cell(b["n"]), cell(b["mean"]), ci_cell(b)]
                      for b in pooled["bins"]], caption=title)
     if any(b["n"] == SUPPRESSED for b in pooled["bins"]):
         block["sentence"] = sentences.suppression_sentence(k_min, lang)
+
+
+def _paired_block(block, pooled, k_min, lang, before, after, caption=None):
+    """F10: mean change with its interval, the paired t-test, the effect
+    size and — when every direction group is large enough — how many
+    went up, down or nowhere."""
+    block["sentence"] = sentences.paired_change_sentence(
+        before, after, pooled, lang)
+    if pooled.get("suppressed"):
+        return
+    pct = _pct_label(pooled.get("ci_level", 0.95))
+    lo, hi = _interval(pooled)
+    sv = lang == "sv"
+
+    def share(key):
+        v = pooled.get(key)
+        return _show(v, k_min) if v == SUPPRESSED else (
+            "–" if v is None else f"{v:.0f} %")
+    improved = pooled.get("improved_when")
+    rows = [
+        ["Patienter med båda värdena" if sv else "Patients with both values",
+         _show(pooled.get("n"), k_min)],
+        ["Medelförändring" if sv else "Mean change",
+         _fmt(pooled.get("mean_change"))],
+        [f"{pct} KI" if sv else f"{pct} CI", f"{_fmt(lo)} – {_fmt(hi)}"],
+        ["Parat t-test: t" if sv else "Paired t-test: t", _fmt(pooled.get("t"))],
+        ["Frihetsgrader" if sv else "Degrees of freedom", _fmt(pooled.get("dof"))],
+        ["p", _p(pooled.get("p_value"))],
+        ["Effektstorlek (d_z)" if sv else "Standardised change (d_z)",
+         _fmt(pooled.get("effect_size_dz"))],
+        ["Ökade" if sv else "Increased", _show(pooled.get("n_increased"), k_min)],
+        ["Minskade" if sv else "Decreased", _show(pooled.get("n_decreased"), k_min)],
+        ["Oförändrade" if sv else "Unchanged", _show(pooled.get("n_unchanged"), k_min)],
+        ["Andel som ökade" if sv else "% increased", share("pct_increased")],
+        ["Andel som minskade" if sv else "% decreased", share("pct_decreased")],
+    ]
+    if improved:
+        rows.append([("Andel förbättrade (" + ("lägre" if improved == "lower"
+                                               else "högre") + " är bättre)")
+                     if sv else f"% improved ({improved} is better)",
+                     share("pct_improved")])
+    if pooled.get("pct_increased") == SUPPRESSED:
+        block["notes"].append(
+            "Hur många som ökade eller minskade visas inte: en av grupperna "
+            "är för liten för att beskrivas säkert." if sv else
+            "How many went up or down is not shown: one group is too small.")
+    block["table"] = charts.data_table(
+        ["Mått" if sv else "Statistic", "Värde" if sv else "Value"], rows,
+        caption=f"{before} → {after}")
+    block["svg"] = charts.intervals(
+        [{"label": "Medelförändring" if sv else "Mean change",
+          "estimate": pooled.get("mean_change"), "low": lo, "high": hi}],
+        title=f"{before} → {after}", level=pooled.get("ci_level"),
+        zero_line=True, caption=caption)
 
 
 def _completeness_block(block, pooled, lang):
@@ -229,7 +457,9 @@ def _completeness_block(block, pooled, lang):
     head = (("Variabel", "Saknas", "Av", "Andel saknad")
             if lang == "sv" else ("Variable", "Missing", "Of", "% missing"))
     rows = [[v, m.get("missing"), m.get("total"),
-             f"{m.get('percent_missing', 0):.1f} %"] for v, m in miss.items()]
+             f"{m.get('percent_missing', 0):.1f} %"
+             if isinstance(m.get("percent_missing", 0), (int, float))
+             else m.get("percent_missing")] for v, m in miss.items()]
     if rows:
         block["table"] = charts.data_table(
             list(head), rows,
@@ -242,28 +472,104 @@ def _completeness_block(block, pooled, lang):
             f"{n_p} patients and {n_r} observations are included.")
 
 
+_TITLES = {
+    "sv": {"describe": "Sammanfattning", "histogram": "Fördelning",
+           "frequency": "Andelar", "completeness": "Täckning",
+           "correlation": "Samband och regressionslinje",
+           "crosstab": "Korstabell", "compare_groups": "Jämförelse av grupper",
+           "over_time": "Förlopp över tid",
+           "paired_change": "Förändring före och efter"},
+    "en": {"describe": "Summary", "histogram": "Distribution",
+           "frequency": "Frequencies", "completeness": "Completeness",
+           "correlation": "Correlation and regression line",
+           "crosstab": "Cross-table", "compare_groups": "Group comparison",
+           "over_time": "Over time", "paired_change": "Before and after"},
+}
+
+
+def _dedup_view(dedup: dict[str, Any] | None, k_min: int,
+                lang: str) -> dict[str, Any] | None:
+    """Q1: what the travelling-patient banner says, in words."""
+    if not dedup:
+        return None
+    sv = lang == "sv"
+    unique = dedup.get("n_unique_estimated")
+    overlap = dedup.get("overlap_estimated")
+    out = {"n_sum": dedup.get("n_sum"), "n_unique": None,
+           "overlap": None, "pairs": [], "lines": [],
+           "error": dedup.get("relative_error"),
+           "missing": dedup.get("sources_without_sketch") or []}
+    if dedup.get("n_sum") is None:
+        out["lines"].append(
+            "Ingen källa skickade en patientskiss, så patienter som finns i "
+            "flera källor kan inte uppskattas." if sv else
+            "No source sent a patient sketch; overlap cannot be estimated.")
+        return out
+    if unique == SUPPRESSED:
+        out["lines"].append(
+            f"Antal unika patienter visas inte: färre än {k_min} patienter "
+            f"finns i mer än en källa, och en så liten grupp skulle kunna "
+            f"identifieras." if sv else
+            f"Unique patients not shown: fewer than {k_min} patients appear "
+            f"in more than one source.")
+    else:
+        out["n_unique"] = unique
+    out["overlap"] = _show(overlap, k_min)
+    for pair, v in (dedup.get("pairwise_overlap") or {}).items():
+        a, _, b = pair.partition("|")
+        out["pairs"].append({"a": a, "b": b, "overlap": _show(v, k_min)})
+    return out
+
+
+def _result_k(result) -> int:
+    prov = getattr(result, "provenance", {}) or {}
+    return prov.get("effective_k") or prov.get("k_min_applied") or 5
+
+
 def _render_result(result, mode: str, lang: str,
                    spec: Any = None) -> dict[str, Any]:
     """Engine output → what a person reads. This is app/ui's whole purpose.
 
     #722 wired two of the seven analysis kinds. #724 wired the rest: every
     kind the spec language can express now renders something, and a card
-    never carries a reassurance about figures it is not showing.
+    never carries a reassurance about figures it is not showing. Phase 4
+    added F5 (line + band), F6, F10, the selected CI level throughout, the
+    anonymity stamp on every card and the travelling-patient banner.
     """
     prov = dict(getattr(result, "provenance", {}) or {})
     prov["data_mode"] = mode
-    k_min = prov.get("k_min_applied") or 5
+    k_min = _result_k(result)
+    ci_level = prov.get("ci_level") or getattr(spec, "ci_level", 0.95)
+    titles = _TITLES.get(lang, _TITLES["sv"])
 
     blocks: list[dict[str, Any]] = []
-    for r in getattr(result, "results", []) or []:
+    for i, r in enumerate(getattr(result, "results", []) or []):
         kind = r.get("kind")
         pooled = r.get("pooled") or {}
         block = _block(kind)
+        block["index"] = i
+        block["stamp"] = _stamp(r, k_min, ci_level)
+        block["title"] = titles.get(kind, kind)
+        caption = block["stamp"]
         try:
             if kind == "describe":
                 var = _var_of(r) or "värdet"
+                shown = dict(pooled)
+                # describe computes a 95 % interval; the run may ask for
+                # another level. Same t-interval, same sums — at the level
+                # the card is stamped with.
+                if (not pooled.get("suppressed")
+                        and isinstance(pooled.get("sd"), (int, float))
+                        and isinstance(pooled.get("n"), int)
+                        and pooled["n"] > 1):
+                    from app.engine.ci import t_interval
+                    shown["ci"] = t_interval(
+                        pooled["mean"], pooled["sd"] / pooled["n"] ** 0.5,
+                        pooled["n"] - 1, ci_level)
+                    shown["ci_level"] = ci_level
                 block["sentence"] = sentences.describe_sentence(
-                    var, pooled, lang=lang)
+                    var, shown, lang=lang)
+                block["title"] = f"{titles['describe']}: {var}"
             elif kind == "histogram" and pooled.get("bins"):
                 # charts.histogram takes (bins, *, title, y_label) — there is
                 # no lang argument, and passing one raised a TypeError that
@@ -272,7 +578,8 @@ def _render_result(result, mode: str, lang: str,
                 # #688 sets out to check.
                 block["svg"] = charts.histogram(
                     pooled["bins"], title=_title_for(r, kind),
-                    y_label="patienter" if lang == "sv" else "patients")
+                    y_label="patienter" if lang == "sv" else "patients",
+                    k_min=k_min, caption=caption)
                 # data_table's own docstring calls itself "always rendered
                 # with the chart" — the accessibility requirement and the
                 # "let me check the picture" requirement at once. It was not
@@ -290,14 +597,21 @@ def _render_result(result, mode: str, lang: str,
             elif kind == "frequency":
                 _freq_block(block, pooled, k_min, lang)
             elif kind == "correlation":
-                _corr_block(block, pooled, lang)
+                _corr_block(block, pooled, k_min, lang, caption)
+            elif kind == "crosstab":
+                _crosstab_block(block, pooled, k_min, lang)
             elif kind == "compare_groups":
-                _compare_block(block, pooled, k_min, lang)
+                _compare_block(block, pooled, k_min, lang, caption)
             elif kind == "over_time" and pooled.get("bins"):
                 # Until 2026-12-24 this asked for `series`, which the engine
                 # has never produced, so no trend was ever drawn.
                 _over_time_block(block, pooled, k_min, lang,
-                                 _title_for(r, kind))
+                                 _title_for(r, kind), caption)
+            elif kind == "paired_change":
+                a = _analysis_of(spec, r)
+                _paired_block(block, pooled, k_min, lang,
+                              getattr(a, "before", None) or "före",
+                              getattr(a, "after", None) or "efter", caption)
             elif kind == "completeness":
                 _completeness_block(block, pooled, lang)
         except Exception as e:                       # noqa: BLE001
@@ -309,10 +623,11 @@ def _render_result(result, mode: str, lang: str,
         # qualification, it is a claim about nothing — and the frequency card
         # showed exactly that. Attach it only where something was rendered.
         if r.get("exactness") and (block["svg"] or block["table"]
-                                   or block["sentence"]):
+                                   or block["sentence"] or block["html"]):
             block["exactness"] = sentences.exactness_sentence(
                 r["exactness"], lang)
-        if not (block["svg"] or block["table"] or block["sentence"]):
+        if not (block["svg"] or block["table"] or block["sentence"]
+                or block["html"]):
             block["sentence"] = (
                 f"Ingen utdata att visa för '{kind}'." if lang == "sv"
                 else f"No output to show for '{kind}'.")
@@ -337,7 +652,21 @@ def _render_result(result, mode: str, lang: str,
                     for s in (getattr(result, "sources", []) or [])],
         "provenance": recipes.provenance_rows({"provenance": prov}),
         "mode": mode,
+        "anonymity": anonymity_caption(k_min),
+        "effective_k": k_min,
+        "ci_level": ci_level,
+        "ci_label": _pct_label(ci_level),
+        "dedup": _dedup_view(getattr(result, "deduplication", None),
+                             k_min, lang),
     }
+
+
+def _analysis_of(spec, r):
+    idx = r.get("analysis_index")
+    if spec is None or not isinstance(idx, int):
+        return None
+    analyses = getattr(spec, "analyses", []) or []
+    return analyses[idx] if idx < len(analyses) else None
 
 
 # ── the question form ─────────────────────────────────────────────────
@@ -359,7 +688,13 @@ def _choices() -> ch.Choices:
 def _form_page(choices, form=None, error=None, status=200):
     return render_template(
         "analysis_question.html", c=choices, form=form or {}, error=error,
-        aggs=ch.AGGS, live=_can_run_live(), expert=may_analyse_all()), status
+        aggs=ch.AGGS, live=_can_run_live(), expert=may_analyse_all(),
+        analyses=ch.ANALYSES, k_levels=ch.K_LEVELS, ci_levels=ch.CI_LEVELS,
+        sexes=ch.SEXES, consents=ch.CONSENTS, age_splits=ch.AGE_SPLITS,
+        trend_steps=ch.TREND_STEPS, improved=ch.IMPROVED,
+        categories=choices.categories(),
+        chosen_sexes=(form.getlist("sex") if hasattr(form, "getlist")
+                      else [])), status
 
 
 @bp.get("")
@@ -387,6 +722,97 @@ def _outcome(result, k_min: int) -> list[dict[str, str]]:
     return out
 
 
+# ── stored runs, for export (Phase 4, F13) ───────────────────────────
+
+def _caller_guid() -> str | None:
+    from app.services.audit import _user_guid
+    return _user_guid(getattr(g, "access_blob", None))
+
+
+def _store_run(spec: AnalysisSpec, result, mode: str) -> str | None:
+    """Keep the finalised aggregates so the person can export what they
+    saw. Never a reason to lose the answer: a store that fails leaves the
+    page without export links, not without figures."""
+    from app.extensions import db
+    from app.models.run import (
+        RUN_EXPORT_TTL_HOURS, AnalysisRun, new_run_id)
+    from app.spec import canonical_json, spec_hash
+    from datetime import timedelta, timezone
+    owner = _caller_guid()
+    if not owner:
+        return None
+    try:
+        cutoff = datetime.now(timezone.utc) - timedelta(
+            hours=RUN_EXPORT_TTL_HOURS)
+        AnalysisRun.query.filter(AnalysisRun.created_at < cutoff).delete()
+        row = AnalysisRun(
+            run_id=new_run_id(), owner_user_guid=owner, mode=mode, spec_hash=spec_hash(spec),
+            spec_json=json.loads(canonical_json(spec)),
+            result_json=json.loads(json.dumps(result.to_json(),
+                                              default=str)))
+        db.session.add(row)
+        db.session.commit()
+        return row.run_id
+    except Exception:                                # noqa: BLE001
+        db.session.rollback()
+        current_app.logger.exception("could not keep the run for export")
+        return None
+
+
+def _owned_run(run_id: str):
+    """The run, if it exists, has not expired and was asked by the caller.
+
+    Anything else is a 404 — the same answer whether the run is someone
+    else's, expired or never existed, so an export URL tells a stranger
+    nothing. The rule is the result view's: the page was rendered for the
+    person who asked, and only they get its figures as a file."""
+    from flask import abort
+    from app.extensions import db
+    from app.models.run import AnalysisRun, valid_run_id
+    if not valid_run_id(run_id):
+        abort(404)
+    row = db.session.get(AnalysisRun, str(run_id))
+    owner = _caller_guid()
+    if row is None or not owner or row.owner_user_guid != owner \
+            or row.expired():
+        abort(404)
+    return row
+
+
+def _restore(row):
+    """A stored run back into the shapes the renderers take."""
+    from app.coordinator.merge import RunResult, SourceStatus
+    data = row.result_json or {}
+    result = RunResult(
+        results=list(data.get("results") or []),
+        sources=[SourceStatus(**s) for s in data.get("sources") or []],
+        provenance=dict(data.get("provenance") or {}),
+        notes=list(data.get("notes") or []),
+        deduplication=data.get("deduplication"))
+    return AnalysisSpec.model_validate(row.spec_json), result
+
+
+def _log_export(row, what: str) -> None:
+    """An export is a disclosure of aggregates; it is logged like a run."""
+    from app.extensions import db
+    from app.models.audit import AnalyseAudit
+    from app.services.audit import _org_ids, _session_id
+    blob = getattr(g, "access_blob", None)
+    try:
+        db.session.add(AnalyseAudit(
+            user_guid=_caller_guid(), user_org_guids=_org_ids(blob),
+            route=f"GET /analysis/<run_id>/{what}", patient_guid=None,
+            n_rows_returned=None, response_status=200,
+            session_id=_session_id(blob), event_type="analysis_export",
+            spec_hash=row.spec_hash,
+            payload_snapshot={"run_id": row.run_id, "export": what,
+                              "mode": row.mode}))
+        db.session.commit()
+    except Exception:                                # noqa: BLE001
+        db.session.rollback()
+        current_app.logger.exception("export audit write failed")
+
+
 @bp.post("/ask")
 @follow_up_required
 def ask():
@@ -402,25 +828,32 @@ def ask():
         result, mode = _run(spec)
         # The intervals of the chart come from the mean and spread just
         # published, so a chart needs a second question. Both are logged.
-        pooled = (result.results[0].get("pooled") or {}) if result.results else {}
-        bins = (None if pooled.get("suppressed")
-                else ch.bins_for(pooled.get("mean"), pooled.get("sd")))
-        if bins:
-            raw["analyses"].append({"type": "histogram", "bins": bins,
-                                    "var": asked["measure"]})
-            spec = AnalysisSpec.model_validate(raw)
-            result, mode = _run(spec)
+        if asked["analysis"] in ("describe", "histogram"):
+            pooled = ((result.results[0].get("pooled") or {})
+                      if result.results else {})
+            bins = (None if pooled.get("suppressed")
+                    else ch.bins_for(pooled.get("mean"), pooled.get("sd")))
+            if bins:
+                raw["analyses"].append({"type": "histogram", "bins": bins,
+                                        "var": asked["measure"]})
+                spec = AnalysisSpec.model_validate(raw)
+                result, mode = _run(spec)
     except Exception:                                # noqa: BLE001
         current_app.logger.exception("question form run failed")
         return _form_page(choices, request.form,
                           "Analysen kunde inte köras just nu. Inget resultat "
                           "visas. Försök igen om en stund.", 502)
     payload = _render_result(result, mode, "sv", spec)
-    k_min = result.provenance.get("k_min_applied") or 5
+    if asked["analysis"] in ("describe", "histogram"):
+        for b in payload["blocks"]:
+            if b["kind"] == "histogram":
+                b["title"] = "Så fördelar sig patienterna"
+    k_min = payload["effective_k"]
     pooled = (result.results[0].get("pooled") or {}) if result.results else {}
     return render_template(
         "analysis_answer.html", spec=spec, asked=asked, form=request.form,
         k_min=k_min, outcome=_outcome(result, k_min),
+        run_id=_store_run(spec, result, mode),
         has_figure=isinstance(pooled.get("mean"), (int, float)), **payload)
 
 
@@ -463,6 +896,7 @@ def run():
         return jsonify(error="run_failed", message=str(e)), 502
 
     payload = _render_result(result, mode, lang, spec)
+    payload["run_id"] = _store_run(spec, result, mode)
     if request.accept_mimetypes.best == "application/json" or \
             request.args.get("format") == "json":
         return jsonify(payload)
@@ -483,6 +917,63 @@ def export_csv():
                                    "provenance": {"data_mode": mode}})
     return Response(body, mimetype="text/csv", headers={
         "Content-Disposition": 'attachment; filename="aggregates.csv"'})
+
+
+def _attachment(name: str) -> dict[str, str]:
+    return {"Content-Disposition": f'attachment; filename="{name}"',
+            "Cache-Control": "no-store"}
+
+
+@bp.get("/<run_id>/export.csv")
+@follow_up_required
+def run_export_csv(run_id):
+    """F13: the k-safe aggregate tables of a run the caller has seen."""
+    row = _owned_run(run_id)
+    spec, result = _restore(row)
+    body = recipes.run_csv(row.result_json, spec_hash=row.spec_hash,
+                           mode=row.mode, run_id=row.run_id,
+                           created_at=row.created_at)
+    _log_export(row, "export.csv")
+    return Response(body, mimetype="text/csv",
+                    headers=_attachment(f"analysis-{row.run_id[:8]}.csv"))
+
+
+@bp.get("/<run_id>/receipt.json")
+@follow_up_required
+def run_receipt(run_id):
+    """F13: the reproducible receipt — spec, hash, threshold, level,
+    sources, time and the pooled aggregates. No patient-level data."""
+    row = _owned_run(run_id)
+    body = recipes.receipt(row.spec_json, row.result_json,
+                           spec_hash=row.spec_hash, mode=row.mode,
+                           run_id=row.run_id, created_at=row.created_at)
+    _log_export(row, "receipt.json")
+    return Response(json.dumps(body, ensure_ascii=False, indent=2,
+                               default=str),
+                    mimetype="application/json",
+                    headers=_attachment(f"analysis-{row.run_id[:8]}-receipt.json"))
+
+
+@bp.get("/<run_id>/chart/<int:index>.svg")
+@follow_up_required
+def run_chart_svg(run_id, index):
+    """F13: a card's chart as a standalone SVG, anonymity caption inside."""
+    row = _owned_run(run_id)
+    spec, result = _restore(row)
+    payload = _render_result(result, row.mode, "sv", spec)
+    blocks = [b for b in payload["blocks"] if b["index"] == index]
+    if not blocks or not (blocks[0]["svg"] or "").startswith("<svg"):
+        from flask import abort
+        abort(404)
+    _log_export(row, f"chart/{index}.svg")
+    svg = blocks[0]["svg"]
+    if "<svg" in svg[4:]:
+        # A card with several charts (one per pair): take the first.
+        svg = svg[:svg.index("</svg>") + len("</svg>")]
+    return Response('<?xml version="1.0" encoding="UTF-8"?>\n' + svg,
+                    mimetype="image/svg+xml",
+                    headers=_attachment(
+                        f"analysis-{row.run_id[:8]}-chart-{index}.svg"))
 
 
 #: plan.pdhc's "Systolic blood pressure".

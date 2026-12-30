@@ -82,6 +82,126 @@ def aggregates_csv(result: dict[str, Any]) -> str:
     return buf.getvalue()
 
 
+# ── Phase 4 (F13): exports of a run the person has seen ──────────────
+
+#: Keys a pooled result may carry that are bookkeeping, not figures.
+_NOT_FIGURES = ("digest",)
+
+
+def _anonymity(result_json: dict[str, Any]) -> tuple[int, float, str]:
+    """(effective k, CI level, caption) — from the run itself, so an export
+    can never claim a different threshold from the page."""
+    from app.privacy.disclosure import anonymity_caption
+    prov = result_json.get("provenance") or {}
+    k = prov.get("effective_k") or prov.get("k_min_applied") or 5
+    level = prov.get("ci_level") or 0.95
+    caption = next((r.get("metadata", {}).get("anonymity")
+                    for r in result_json.get("results") or []
+                    if r.get("metadata", {}).get("anonymity")),
+                   anonymity_caption(k))
+    return int(k), float(level), caption
+
+
+def _stamp_time(created_at) -> str:
+    if created_at is None:
+        return datetime.now(timezone.utc).isoformat()
+    if getattr(created_at, "tzinfo", None) is None:
+        created_at = created_at.replace(tzinfo=timezone.utc)
+    return created_at.isoformat()
+
+
+def run_csv(result_json: dict[str, Any], *, spec_hash: str, mode: str,
+            run_id: str, created_at=None) -> str:
+    """The POOLED aggregate tables of one run, as shown on the page.
+
+    Header lines start with ``#`` and carry the anonymity caption, the
+    effective k, the CI level, the spec hash and the time, so the file says
+    under which rules its figures were released wherever it ends up.
+    Per-source figures are not exported: the page shows the pooled answer,
+    and an export is of what the page showed. Suppressed cells are ``<k``.
+    """
+    k, level, caption = _anonymity(result_json)
+    buf = io.StringIO()
+    buf.write(f"# {caption}\n")
+    buf.write(f"# effective_k: {k}\n")
+    buf.write(f"# ci_level: {level:.2f}\n")
+    buf.write(f"# spec_hash: {spec_hash}\n")
+    buf.write(f"# run_id: {run_id}\n")
+    buf.write(f"# data: {_DATA_MODE.get(mode, 'not recorded')}\n")
+    buf.write(f"# exported_from_run_at: {_stamp_time(created_at)}\n")
+    buf.write("# Aggregate, k-anonymised statistics only. No patient-level "
+              "data.\n")
+    w = csv.writer(buf)
+    w.writerow(["analysis_index", "analysis", "key", "value"])
+    for i, res in enumerate(result_json.get("results") or []):
+        kind = res.get("kind")
+        idx = res.get("analysis_index", i)
+        pooled = {k_: v for k_, v in (res.get("pooled") or {}).items()
+                  if k_ not in _NOT_FIGURES}
+        for key, val in _flatten(pooled):
+            w.writerow([idx, kind, key, val])
+    dedup = result_json.get("deduplication")
+    if dedup:
+        for key, val in _flatten({k_: v for k_, v in dedup.items()
+                                  if k_ in _DEDUP_KEYS}):
+            w.writerow(["", "deduplication", key, val])
+    return buf.getvalue()
+
+
+#: What of the travelling-patient summary is exported: counts and the
+#: estimate's error. The sketch itself never reaches the coordinator's
+#: result, and nothing here could rebuild one.
+_DEDUP_KEYS = ("method", "relative_error", "sources",
+               "sources_without_sketch", "n_sum", "n_unique_estimated",
+               "overlap_estimated", "pairwise_overlap", "effective_k")
+
+
+def receipt(spec_json: dict[str, Any], result_json: dict[str, Any], *,
+            spec_hash: str, mode: str, run_id: str,
+            created_at=None) -> dict[str, Any]:
+    """The analysis receipt: enough to rerun the question and check the
+    answer — the spec, its hash, the threshold and level, which sources
+    took part, when, and the pooled aggregates. Zero patient-level data."""
+    k, level, caption = _anonymity(result_json)
+    prov = result_json.get("provenance") or {}
+    results = []
+    for i, res in enumerate(result_json.get("results") or []):
+        results.append({
+            "analysis_index": res.get("analysis_index", i),
+            "kind": res.get("kind"),
+            "vars": res.get("vars"),
+            "exactness": res.get("exactness"),
+            "pooled": {k_: v for k_, v in (res.get("pooled") or {}).items()
+                       if k_ not in _NOT_FIGURES},
+            "notes": res.get("notes") or [],
+            "metadata": res.get("metadata") or {}})
+    dedup = result_json.get("deduplication")
+    return {
+        "receipt_version": 1,
+        "run_id": run_id,
+        "timestamp": _stamp_time(created_at),
+        "data_mode": _DATA_MODE.get(mode, "not recorded"),
+        "anonymity": caption,
+        "effective_k": k,
+        "ci_level": level,
+        "spec_hash": spec_hash,
+        "spec": spec_json,
+        "participating_nodes": [
+            {"source": s.get("source"), "answered": bool(s.get("ok")),
+             "pooled": s.get("pooled", True),
+             "n_patients": s.get("n_patients"),
+             "reason": s.get("reason")}
+            for s in result_json.get("sources") or []],
+        "provenance": {k_: v for k_, v in prov.items()},
+        "results": results,
+        "deduplication": ({k_: v for k_, v in dedup.items()
+                           if k_ in _DEDUP_KEYS} if dedup else None),
+        "notes": list(result_json.get("notes") or []),
+        "statement": ("Aggregate, k-anonymised statistics only. No "
+                      "patient-level data, identifiers or pseudonyms."),
+    }
+
+
 def _flatten(obj: Any, prefix: str = "") -> list[tuple[str, Any]]:
     out: list[tuple[str, Any]] = []
     if isinstance(obj, dict):

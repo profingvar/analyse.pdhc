@@ -20,6 +20,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from app.extensions import db, JSONB
 from app.models.audit import AnalyseAudit
 from app.models.disclosure import DisclosureOutbox
+from app.models.run import AnalysisRun
 
 
 def _uuid():
@@ -65,4 +66,5 @@ class Cohort(db.Model):
     )
 
 
-__all__ = ["db", "JSONB", "User", "Cohort", "AnalyseAudit", "DisclosureOutbox"]
+__all__ = ["db", "JSONB", "User", "Cohort", "AnalyseAudit", "DisclosureOutbox",
+           "AnalysisRun"]

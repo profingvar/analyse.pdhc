@@ -1,0 +1,22 @@
+{# Q1 travelling-patient banner. Expects `dedup` from _dedup_view. #}
+{% if dedup %}
+<div class="dedup" role="note">
+  <strong>Patienter i flera regioner (travelling-patient deduplication).</strong>
+  {% if dedup.n_sum is not none %}
+    <p>Summa över källorna: <strong>{{ dedup.n_sum }}</strong> patienter.
+    {% if dedup.n_unique is not none %}
+      Uppskattat antal unika patienter: <strong>{{ dedup.n_unique }}</strong>
+      (överlapp ungefär {{ dedup.overlap }}{% if dedup.error %}, typiskt fel cirka {{ '%.1f'|format(dedup.error * 100) }} %{% endif %}).
+    {% endif %}</p>
+    {% if dedup.pairs %}
+      <table><caption>Överlapp mellan källor (uppskattat)</caption>
+        <tr><th>Källa</th><th>Källa</th><th>Patienter i båda</th></tr>
+        {% for p in dedup.pairs %}<tr><td>{{ p.a }}</td><td>{{ p.b }}</td><td>{{ p.overlap }}</td></tr>{% endfor %}
+      </table>
+    {% endif %}
+  {% endif %}
+  {% for line in dedup.lines %}<p>{{ line }}</p>{% endfor %}
+  {% if dedup.missing %}<p class="muted">Utan skiss: {{ dedup.missing|join(', ') }}.</p>{% endif %}
+  <p class="muted">Siffrorna i korten nedan är fortfarande summor per källa; uppskattningen visar bara hur mycket källorna överlappar.</p>
+</div>
+{% endif %}
