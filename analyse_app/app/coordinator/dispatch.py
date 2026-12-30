@@ -21,6 +21,7 @@ from app.transport.client import (
 )
 from app.version import VERSION
 
+from .iterate import needs_rounds, run_rounds
 from .merge import RunResult, SourceStatus, combine
 from .signing import sign
 
@@ -57,21 +58,30 @@ def run_distributed(spec: AnalysisSpec, endpoints: list[NodeEndpoint],
     # deployment there is one secret store. Setting it separately is what lets
     # approval be a different authority from transport — a node can then be
     # reachable by a coordinator that cannot, by itself, authorise an analysis.
-    signature = sign(spec, signing_secret or secret)
+    def one_round(round_spec: AnalysisSpec) -> RunResult:
+        signature = sign(round_spec, signing_secret or secret)
+        runs, failures, policies = fan_out(
+            round_spec, endpoints, secret, project_id=project_id,
+            spec_signature=signature, k_min=k_min,
+            research_projects=research_projects, timeout=timeout,
+            max_workers=max_workers, session=session)
 
-    runs, failures, policies = fan_out(
-        spec, endpoints, secret, project_id=project_id,
-        spec_signature=signature, k_min=k_min,
-        research_projects=research_projects, timeout=timeout,
-        max_workers=max_workers, session=session)
+        if not runs:
+            raise NoSourcesAnswered(failures)
 
-    if not runs:
-        raise NoSourcesAnswered(failures)
+        return combine(round_spec, runs,
+                       coordinator_version=coordinator_version,
+                       node_policies=policies, failures=failures,
+                       snapshots={r.get("node_id", "?"):
+                                  r.get("snapshot_at", "")
+                                  for r in runs if r.get("snapshot_at")})
 
-    return combine(spec, runs, coordinator_version=coordinator_version,
-                   node_policies=policies, failures=failures,
-                   snapshots={r.get("node_id", "?"): r.get("snapshot_at", "")
-                              for r in runs if r.get("snapshot_at")})
+    # Phase 5a: a logistic model (F12 binomial) is fitted over several
+    # signed rounds, each carrying the current coefficients. Every other
+    # spec is one round, exactly as before.
+    if needs_rounds(spec):
+        return run_rounds(spec, one_round)
+    return one_round(spec)
 
 
 class ResultLeak(RuntimeError):

@@ -392,9 +392,14 @@ class TestConsentFlags:
                                                  "research": False}},
                               "quality_registry")
         for bad in ({"sparr_active": True}, {"opt_out_secondary_use": True},
-                    {"research": False}, {"quality_followup": False}):
+                    {"quality_followup": False}):
             assert not consent_allows({"consent_flags": {**self.OK, **bad}},
                                       "statistics"), bad
+        # Confirmed 2026-12-30: statistics is quality follow-up (SPC), so a
+        # patient who declined research only is still included.
+        assert consent_allows({"consent_flags": {**self.OK,
+                                                 "research": False}},
+                              "statistics")
         assert not consent_allows({"consent_flags": {**self.OK,
                                                      "research": False}},
                                   "research")

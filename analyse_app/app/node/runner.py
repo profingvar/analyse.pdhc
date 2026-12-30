@@ -160,7 +160,7 @@ def run_spec(spec: AnalysisSpec, policy: NodePolicy, reader: NodeReader, *,
     rows = reader.read_observations(
         purpose=spec.purpose.value, patient_guids=eligible,
         research_projects=research_projects,
-        with_clinic=spec.clinics is not None)
+        with_clinic=spec.clinics is not None or _needs_clinic(spec))
 
     # The CDR returned fewer patients than were asked for. WHY it did is not
     # knowable from here, and the key says so rather than guessing.
@@ -277,12 +277,19 @@ def run_spec(spec: AnalysisSpec, policy: NodePolicy, reader: NodeReader, *,
     allowlist = build_allowlist(spec)
     projected = []
     token_of: dict[str, str] = {}
+    # Phase 5a (F8 by clinic): each patient's care unit, kept HERE at the
+    # node. It is not projected; the forest engine receives a label per
+    # patient (never the GUID) and publishes only per-clinic aggregates.
+    clinic_votes: dict[str, dict[str, int]] = {}
     for r in rows:
         guid = r.get("patient_guid")
         if not guid:
             continue
         enriched = dict(r)
         enriched["pid"] = pseudonymise(guid, project_key)
+        if r.get("clinic"):
+            votes = clinic_votes.setdefault(enriched["pid"], {})
+            votes[r["clinic"]] = votes.get(r["clinic"], 0) + 1
         tok = (demographics.get(guid) or {}).get("federation_token")
         if tok:
             token_of[enriched["pid"]] = tok
@@ -351,6 +358,7 @@ def run_spec(spec: AnalysisSpec, policy: NodePolicy, reader: NodeReader, *,
     if spec.linkage == Linkage.federation_sketch:
         _attach_sketch(run, frame, token_of, k)
 
+    clinic_of = _clinic_of(clinic_votes)
     for index, analysis in enumerate(spec.analyses):
         module = REGISTRY.get(analysis.type)
         if module is None:
@@ -360,7 +368,8 @@ def run_spec(spec: AnalysisSpec, policy: NodePolicy, reader: NodeReader, *,
             continue
         try:
             partial = _dispatch(module, analysis, frame, projected, spec,
-                                policy, disclosure)
+                                policy, disclosure,
+                                clinic_of=clinic_of)
         except DispatchError as e:
             run.notes.append(str(e))
             continue
@@ -415,8 +424,22 @@ def _values(frame, name):
     return [r.get(name) for r in frame]
 
 
+def _needs_clinic(spec) -> bool:
+    """Phase 5a: a forest plot by clinic needs each row's care unit."""
+    return any(a.type == "forest" and a.group_by == "clinic"
+               for a in spec.analyses)
+
+
+def _clinic_of(votes: dict[str, dict[str, int]]) -> dict[str, str]:
+    """One care unit per patient: the one most of their rows name (ties to
+    the first in sort order, so every node decides the same way)."""
+    return {pid: sorted(v.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+            for pid, v in votes.items() if v}
+
+
 def _dispatch(module, analysis, frame, rows, spec, policy: NodePolicy,
-              disclosure: DisclosurePolicy):
+              disclosure: DisclosurePolicy, *,
+              clinic_of: dict[str, str] | None = None):
     """Call one analysis type's `local`.
 
     `frame` is one wide record per patient; `rows` are the long observation
@@ -451,6 +474,48 @@ def _dispatch(module, analysis, frame, rows, spec, policy: NodePolicy,
                             _values(frame, analysis.after),
                             source=policy.node_id,
                             improved_when=analysis.improved_when)
+
+    if kind == "forest":
+        sites = None
+        if analysis.group_by == "clinic":
+            if not clinic_of:
+                raise DispatchError(
+                    "'forest' by clinic needs each measurement's care unit, "
+                    "and this source does not state one.")
+            from app.engine.forest import clinic_label
+            sites = [clinic_label(clinic_of[r["pid"]], spec.clinics)
+                     if r.get("pid") in clinic_of else None for r in frame]
+        return module.local(
+            _values(frame, analysis.variable), source=policy.node_id,
+            k_min=disclosure.k_min,
+            compare=(_values(frame, analysis.compare_var)
+                     if analysis.compare_var else None),
+            reference_group=analysis.reference_group, sites=sites,
+            group_by=analysis.group_by)
+
+    if kind == "kaplan_meier":
+        try:
+            return module.local(
+                _values(frame, analysis.time), _values(frame, analysis.event),
+                strata=(_values(frame, analysis.group_by)
+                        if analysis.group_by else None),
+                time_step=analysis.time_step, k_min=disclosure.k_min,
+                source=policy.node_id)
+        except ValueError as e:
+            raise DispatchError(f"'kaplan_meier' cannot be computed at this "
+                                f"source: {e}.") from e
+
+    if kind == "multivariable":
+        try:
+            return module.local(
+                _values(frame, analysis.outcome),
+                [_values(frame, p) for p in analysis.predictors],
+                names=analysis.predictors, family=analysis.family,
+                beta=analysis.beta, k_min=disclosure.k_min,
+                source=policy.node_id)
+        except ValueError as e:
+            raise DispatchError(f"'multivariable' cannot be computed at "
+                                f"this source: {e}.") from e
 
     if kind == "histogram":
         bins = analysis.bins

@@ -102,6 +102,15 @@ Analyses: `describe`, `histogram`, `frequency`, `completeness`, `correlation`,
 `crosstab` (`row`, `col`), `compare_groups`, `over_time`, `paired_change`
 (`before`, `after`, optional `improved_when: lower|higher`).
 
+Phase 5a analyses (engine only; the `/analysis` form does not offer them
+yet — see `docs/analyse/phase5-engine.md`):
+
+| Type | Fields |
+|---|---|
+| `forest` (F8) | `variable`; `group_by`: `node` (default) or `clinic`; optional `compare_var` (coded 0/1) and `reference_group` (0 or 1, default 0) |
+| `kaplan_meier` (F11) | `time`, `event` (coded 0/1); optional `group_by` (a categorical variable), `time_step` (> 0, default 30, units of `time`) |
+| `multivariable` (F12) | `outcome`; `predictors` (1–10); `family`: `gaussian` (default) or `binomial`; `beta` is set by the coordinator between logistic rounds |
+
 ## Disclosure control
 
 ### Effective k
@@ -148,6 +157,14 @@ true. An unreadable block excludes the patient. An absent block keeps the
 existing eps.pdhc consent join (the CDR read is purpose-declared). Excluded
 patients' observations are never read.
 
+Purpose → flag (`app/node/selection.py::PURPOSE_CONSENT_FLAGS`):
+
+| Purpose | Flag needed |
+|---|---|
+| `research` | `research` |
+| `quality_registry` | `quality_followup` |
+| `statistics` | `quality_followup` — confirmed by Martin 2026-12-30: quality follow-up includes statistics (Statistical Process Control; quality follow-up under the Swedish Patient Data Act, PDL) |
+
 ### No scatter, no extremes
 
 Charts never plot one mark per patient. Correlation is shown as a fitted line
@@ -169,6 +186,11 @@ All intervals use Student's t at the spec's `ci_level` (`app/engine/ci.py`).
 | F7 `compare_groups` | Per-group mean + CI; Welch difference, CI, t, p; standardised mean difference | Exact |
 | F9 `over_time` | Mean and CI per day-offset bin relative to the index event | Exact |
 | F10 `paired_change` | Per patient Δ = after − before at the node; n, ΣΔ, ΣΔ² → mean change, CI, paired t, Cohen's d_z; up/down/unchanged counts | Exact; direction counts all hidden if any is 1..k−1 |
+| F8 `forest` | Per site n, mean, SD (per arm) → estimate + SE; fixed-effect and DerSimonian-Laird random-effects pooling; Q, I², τ²; weights. Normal quantiles | Exact given the per-site estimates; site or arm below k suppressed; clinic difference guard |
+| F11 `kaplan_meier` | Per interval n at risk, events, censored → S(t), Greenwood SE, log-log CI, median, log-rank. Normal quantiles | Exact on the common grid; tail truncated below k; intervals doubled until each has 0 or ≥ k events |
+| F12 `multivariable` | Gaussian: XᵀX, Xᵀy, yᵀy, Σy → OLS with t-intervals, R², adjusted R², F. Binomial: federated Newton-Raphson (≤ 12 signed rounds) → coefficients, Wald CI, odds ratios, McFadden pseudo-R² | Exact (OLS in one round; logistic equals the pooled MLE); whole node suppressed below max(k, p+2), a 0/1 predictor category below k, or (binomial) events or non-events below k |
+
+Phase 5a details and the exact privacy rules: `docs/analyse/phase5-engine.md`.
 
 ### F5: exact federated OLS with a confidence band
 
@@ -381,9 +403,13 @@ proxy.
 
 ## Open points
 
-- `statistics` purpose → consent flags: the node requires both
-  `quality_followup` and `research` (fail-closed) until the mapping is
-  confirmed.
+- Resolved 2026-12-30: `statistics` needs `quality_followup` only (see
+  Consent, fail-closed).
+- Phase 5a (F8, F11, F12) is engine-only on branch
+  `feat/analyse-phase5a-engine`: not merged, not deployed, and not offered
+  by the `/analysis` form. A node policy that omits `permitted_analyses`
+  permits every analysis type, so it would permit the three new types once
+  deployed; an operator who wants otherwise must list the permitted types.
 - F13 in the plan mentions a `record.pdhc` disclosure id in the receipt. The
   receipt does not carry one yet: aggregate exports are logged in
   `analyse_audit` but are not sent to record.pdhc as disclosures. Unverified

@@ -341,6 +341,57 @@
       "title": "Describe",
       "type": "object"
     },
+    "Forest": {
+      "additionalProperties": false,
+      "description": "F8 — one estimate per site, pooled by meta-analysis (Phase 5a).\n\n``variable`` is a continuous outcome. Without ``compare_var`` each site\nreports its mean and standard error; with it (a declared variable coded\n0/1 or false/true) each site reports the mean difference\n``mean(other) − mean(reference_group)`` and its Welch standard error.\nA site is a source (``group_by=\"node\"``) or a patient's care unit\n(``group_by=\"clinic\"``). The coordinator pools the sites by fixed-effect\nand DerSimonian-Laird random-effects inverse-variance weighting.",
+      "properties": {
+        "compare_var": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Compare Var"
+        },
+        "group_by": {
+          "default": "node",
+          "enum": [
+            "node",
+            "clinic"
+          ],
+          "title": "Group By",
+          "type": "string"
+        },
+        "reference_group": {
+          "default": 0,
+          "enum": [
+            0,
+            1
+          ],
+          "title": "Reference Group",
+          "type": "integer"
+        },
+        "type": {
+          "const": "forest",
+          "title": "Type",
+          "type": "string"
+        },
+        "variable": {
+          "title": "Variable",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "variable"
+      ],
+      "title": "Forest",
+      "type": "object"
+    },
     "Frequency": {
       "additionalProperties": false,
       "properties": {
@@ -439,6 +490,57 @@
       "title": "IndexEvent",
       "type": "object"
     },
+    "KaplanMeier": {
+      "additionalProperties": false,
+      "description": "F11 — survival / time to event (Phase 5a).\n\n``time`` is a declared numeric variable (typically ``agg:\ntime_to_first_event`` or a follow-up length, in days from the index\nevent); ``event`` a declared variable coded 0/1 or false/true (1 = the\nevent happened at ``time``, 0 = censored at ``time``). ``group_by``\noptionally names a categorical variable for 2+ strata. ``time_step`` is\nthe narrowest interval width the curve may use, in the same units as\n``time`` (default 30). Exact times never leave a node: every count is\nper interval, and intervals are widened by doubling until no interval\nholds 1..k-1 events (app/engine/kaplan_meier.py).",
+      "properties": {
+        "event": {
+          "title": "Event",
+          "type": "string"
+        },
+        "group_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Group By"
+        },
+        "time": {
+          "title": "Time",
+          "type": "string"
+        },
+        "time_step": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Time Step"
+        },
+        "type": {
+          "const": "kaplan_meier",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "time",
+        "event"
+      ],
+      "title": "KaplanMeier",
+      "type": "object"
+    },
     "Linkage": {
       "description": "How the same patient appearing in several CDRs is treated.",
       "enum": [
@@ -448,6 +550,61 @@
       ],
       "title": "Linkage",
       "type": "string"
+    },
+    "Multivariable": {
+      "additionalProperties": false,
+      "description": "F12 — multivariable regression (Phase 5a).\n\n``gaussian`` is ordinary least squares, exact in one round from summed\nXᵀX, Xᵀy and yᵀy. ``binomial`` is logistic regression fitted by\nfederated Newton-Raphson (IRLS): each round every node returns XᵀWX, the\nscore and the log-likelihood at the coefficients in ``beta``, and the\ncoordinator takes the next step. ``beta`` is set by the coordinator\nbetween rounds; an analyst leaves it out (the first round starts at 0).\nPredictors must be numeric or coded 0/1; complete cases only.",
+      "properties": {
+        "beta": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Beta"
+        },
+        "family": {
+          "default": "gaussian",
+          "enum": [
+            "gaussian",
+            "binomial"
+          ],
+          "title": "Family",
+          "type": "string"
+        },
+        "outcome": {
+          "title": "Outcome",
+          "type": "string"
+        },
+        "predictors": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10,
+          "minItems": 1,
+          "title": "Predictors",
+          "type": "array"
+        },
+        "type": {
+          "const": "multivariable",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "outcome",
+        "predictors"
+      ],
+      "title": "Multivariable",
+      "type": "object"
     },
     "ObservationCriterion": {
       "additionalProperties": false,
@@ -673,8 +830,11 @@
             "correlation": "#/$defs/Correlation",
             "crosstab": "#/$defs/Crosstab",
             "describe": "#/$defs/Describe",
+            "forest": "#/$defs/Forest",
             "frequency": "#/$defs/Frequency",
             "histogram": "#/$defs/Histogram",
+            "kaplan_meier": "#/$defs/KaplanMeier",
+            "multivariable": "#/$defs/Multivariable",
             "over_time": "#/$defs/OverTime",
             "paired_change": "#/$defs/PairedChange"
           },
@@ -707,6 +867,15 @@
           },
           {
             "$ref": "#/$defs/PairedChange"
+          },
+          {
+            "$ref": "#/$defs/Forest"
+          },
+          {
+            "$ref": "#/$defs/KaplanMeier"
+          },
+          {
+            "$ref": "#/$defs/Multivariable"
           }
         ]
       },

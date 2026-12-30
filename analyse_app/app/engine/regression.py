@@ -19,12 +19,11 @@ A note kept deliberately visible: a regression coefficient is still a
 description. Nothing here licenses a causal reading, and the result notes say
 so in the same words the rest of the engine uses.
 
-NOT FULLY DEPLOYED. Both models are implemented, tested and registered, and
-neither is reachable: the spec's `Analysis` union has no member with
-type "linear_regression" or "kaplan_meier", so no spec can ask for one.
-
-See the note in engine/__init__.py's REGISTRY. Tracked with #712 — nodes
-should not be stood up without someone deciding whether these are exposed.
+SUPERSEDED (Phase 5a, 2026-12-30). The spec now exposes F12 as
+`multivariable` (engine/multivariable.py) and F11 as `kaplan_meier`
+(engine/kaplan_meier.py, which owns that kind in the REGISTRY). The linear
+model here stays registered as "linear_regression" but no spec type reaches
+it; the Kaplan-Meier functions here are reachable only from their own tests.
 """
 from __future__ import annotations
 

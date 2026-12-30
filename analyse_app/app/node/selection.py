@@ -135,13 +135,14 @@ def age_at(birth_year: int | None, birth_month: int | None,
 
 
 #: Which flag in a patient's consent block a spec's purpose needs.
-#: `statistics` needs BOTH: the block has no flag of its own for it, and
-#: fail-closed means not guessing which of the two it falls under. (Plan
-#: §1.3; mapping to be confirmed — recorded as an open point.)
+#: `statistics` needs `quality_followup` only — CONFIRMED by Martin
+#: 2026-12-30: quality follow-up includes statistics (Statistical Process
+#: Control theory; quality follow-up under the Swedish Patient Data Act, PDL).
+#: Until then it needed both flags, fail-closed, as an open point.
 PURPOSE_CONSENT_FLAGS: dict[str, tuple[str, ...]] = {
     "research": ("research",),
     "quality_registry": ("quality_followup",),
-    "statistics": ("quality_followup", "research"),
+    "statistics": ("quality_followup",),
 }
 
 

@@ -112,12 +112,34 @@ def _safe_by_source(module, parts: list[Partial],
     correctly hidden. If any source has something to hide, none is shown: the
     hidden one would be the pooled figure minus the others.
     """
-    figures = {p.source: _finalize(module, module.merge([p]), policy,
-                                   ci_level).pooled
-               for p in parts if p.source is not None}
+    if hasattr(module, "source_summary"):
+        figures = {p.source: module.source_summary(module.merge([p]), policy,
+                                                   ci_level)
+                   for p in parts if p.source is not None}
+    else:
+        figures = {p.source: _finalize(module, module.merge([p]), policy,
+                                       ci_level).pooled
+                   for p in parts if p.source is not None}
     if any(_holds_suppressed(f) for f in figures.values()):
         return {src: {"suppressed": True} for src in figures}
     return figures
+
+
+def _vars_of(a) -> list[str]:
+    """The declared variables one analysis reads, in a stable order."""
+    named = list(getattr(a, "vars", None) or [])
+    if named:
+        return named
+    out = []
+    for attr in ("var", "variable", "compare_var", "time", "event",
+                 "outcome"):
+        v = getattr(a, attr, None)
+        if v:
+            out.append(v)
+    if a.type == "kaplan_meier" and a.group_by:
+        out.append(a.group_by)
+    out += list(getattr(a, "predictors", None) or [])
+    return out
 
 
 def combine(spec: AnalysisSpec, node_runs: list[dict[str, Any]], *,
@@ -260,8 +282,7 @@ def combine(spec: AnalysisSpec, node_runs: list[dict[str, Any]], *,
         if isinstance(key, int) and key < len(spec.analyses):
             result["analysis_index"] = key
             a = spec.analyses[key]
-            result["vars"] = (list(getattr(a, "vars", None) or [])
-                              or [v for v in [getattr(a, "var", None)] if v])
+            result["vars"] = _vars_of(a)
         out.results.append(result)
 
     out.provenance = provenance(

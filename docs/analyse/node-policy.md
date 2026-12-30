@@ -28,7 +28,8 @@ permitted_purposes:
 
 # Analysis types permitted. Absent means all of:
 #   describe, histogram, frequency, correlation,
-#   compare_groups, over_time, completeness, crosstab, paired_change
+#   compare_groups, over_time, completeness, crosstab, paired_change,
+#   forest, kaplan_meier, multivariable   (the last three: Phase 5a)
 permitted_analyses:
   - describe
   - frequency

@@ -128,6 +128,12 @@ class TestNothingIsSkippedSilently:
             "crosstab": {"type": "crosstab", "row": "a", "col": "b"},
             "paired_change": {"type": "paired_change", "before": "a",
                               "after": "b"},
+            # Phase 5a (2026-12-30)
+            "forest": {"type": "forest", "variable": "a"},
+            "kaplan_meier": {"type": "kaplan_meier", "time": "a",
+                             "event": "b"},
+            "multivariable": {"type": "multivariable", "outcome": "a",
+                              "predictors": ["b"]},
         }
         from app.spec.models import Analysis
         import typing

@@ -45,9 +45,14 @@ active"); `provenance` carries `effective_k` and `ci_level`.
 
 ## Open points (unverified / need a decision)
 
-1. **`statistics` purpose → consent flags.** The consent block has no flag for
-   it; the node currently requires BOTH `quality_followup` and `research`
-   (fail-closed). Martin to confirm the mapping.
+1. **`statistics` purpose → consent flags — RESOLVED (Martin, 2026-12-30).**
+   Quality follow-up includes statistics (Statistical Process Control theory;
+   quality follow-up under the Swedish Patient Data Act, PDL), so
+   `statistics` needs only `quality_followup` — the same flag as
+   `quality_registry`. `research` still needs `research`. Until this decision
+   the node required both flags, fail-closed. Implemented in
+   `app/node/selection.py::PURPOSE_CONSENT_FLAGS` on branch
+   `feat/analyse-phase5a-engine`.
 2. **FHIR shape of the v1.0 fields (VERIFIED against `cdr.pdhc` `c111a4d`):**
    `birthDate` (`YYYY-MM`), `urn:pdhc:fhir:extension:federation-token`
    (`valueString`), and `urn:pdhc:fhir:extension:consent-flags` (FHIR R5

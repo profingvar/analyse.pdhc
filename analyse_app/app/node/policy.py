@@ -27,6 +27,8 @@ ALL_ANALYSES = frozenset({
     "compare_groups", "over_time", "completeness",
     # Phase 3 (2026-12-30): F6 and F10.
     "crosstab", "paired_change",
+    # Phase 5a (2026-12-30): F8, F11 and F12.
+    "forest", "kaplan_meier", "multivariable",
 })
 
 

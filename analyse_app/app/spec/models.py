@@ -21,6 +21,7 @@ Two choices here differ from the reconstruction brief, both deliberate:
 """
 from __future__ import annotations
 
+import math
 from enum import Enum
 from typing import Annotated, Literal, Union
 
@@ -333,9 +334,103 @@ class PairedChange(_Strict):
         return self
 
 
+class Forest(_Strict):
+    """F8 — one estimate per site, pooled by meta-analysis (Phase 5a).
+
+    ``variable`` is a continuous outcome. Without ``compare_var`` each site
+    reports its mean and standard error; with it (a declared variable coded
+    0/1 or false/true) each site reports the mean difference
+    ``mean(other) − mean(reference_group)`` and its Welch standard error.
+    A site is a source (``group_by="node"``) or a patient's care unit
+    (``group_by="clinic"``). The coordinator pools the sites by fixed-effect
+    and DerSimonian-Laird random-effects inverse-variance weighting.
+    """
+    type: Literal["forest"]
+    variable: str
+    group_by: Literal["node", "clinic"] = "node"
+    compare_var: str | None = None
+    reference_group: Literal[0, 1] = 0
+
+    @model_validator(mode="after")
+    def _distinct(self):
+        if self.compare_var is not None and self.compare_var == self.variable:
+            raise ValueError("forest: 'compare_var' must differ from "
+                             "'variable'")
+        if self.compare_var is None and self.reference_group != 0:
+            raise ValueError("forest: 'reference_group' needs 'compare_var'")
+        return self
+
+
+class KaplanMeier(_Strict):
+    """F11 — survival / time to event (Phase 5a).
+
+    ``time`` is a declared numeric variable (typically ``agg:
+    time_to_first_event`` or a follow-up length, in days from the index
+    event); ``event`` a declared variable coded 0/1 or false/true (1 = the
+    event happened at ``time``, 0 = censored at ``time``). ``group_by``
+    optionally names a categorical variable for 2+ strata. ``time_step`` is
+    the narrowest interval width the curve may use, in the same units as
+    ``time`` (default 30). Exact times never leave a node: every count is
+    per interval, and intervals are widened by doubling until no interval
+    holds 1..k-1 events (app/engine/kaplan_meier.py).
+    """
+    type: Literal["kaplan_meier"]
+    time: str
+    event: str
+    group_by: str | None = None
+    time_step: float | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def _distinct(self):
+        names = [self.time, self.event] + (
+            [self.group_by] if self.group_by else [])
+        if len(set(names)) != len(names):
+            raise ValueError("kaplan_meier: 'time', 'event' and 'group_by' "
+                             "must be different variables")
+        return self
+
+
+class Multivariable(_Strict):
+    """F12 — multivariable regression (Phase 5a).
+
+    ``gaussian`` is ordinary least squares, exact in one round from summed
+    XᵀX, Xᵀy and yᵀy. ``binomial`` is logistic regression fitted by
+    federated Newton-Raphson (IRLS): each round every node returns XᵀWX, the
+    score and the log-likelihood at the coefficients in ``beta``, and the
+    coordinator takes the next step. ``beta`` is set by the coordinator
+    between rounds; an analyst leaves it out (the first round starts at 0).
+    Predictors must be numeric or coded 0/1; complete cases only.
+    """
+    type: Literal["multivariable"]
+    outcome: str
+    predictors: list[str] = Field(min_length=1, max_length=10)
+    family: Literal["gaussian", "binomial"] = "gaussian"
+    beta: list[float] | None = None
+
+    @model_validator(mode="after")
+    def _consistent(self):
+        if len(set(self.predictors)) != len(self.predictors):
+            raise ValueError("multivariable: duplicate predictor")
+        if self.outcome in self.predictors:
+            raise ValueError("multivariable: the outcome cannot also be a "
+                             "predictor")
+        if self.beta is not None:
+            if self.family != "binomial":
+                raise ValueError("multivariable: 'beta' applies only to "
+                                 "family 'binomial'")
+            if len(self.beta) != len(self.predictors) + 1:
+                raise ValueError("multivariable: 'beta' needs one value for "
+                                 "the intercept and one per predictor")
+            if any(not math.isfinite(b) or abs(b) > 1e3 for b in self.beta):
+                raise ValueError("multivariable: 'beta' values must be "
+                                 "finite and within ±1000")
+        return self
+
+
 Analysis = Annotated[
     Union[Describe, Histogram, Frequency, Correlation, CompareGroups,
-          OverTime, Completeness, Crosstab, PairedChange],
+          OverTime, Completeness, Crosstab, PairedChange,
+          Forest, KaplanMeier, Multivariable],
     Field(discriminator="type"),
 ]
 
@@ -468,7 +563,12 @@ class AnalysisSpec(_Strict):
         # the node after the read has already happened.
         for i, a in enumerate(self.analyses):
             refs = list(getattr(a, "vars", []) or [])
-            for attr in ("var", "row", "col", "before", "after"):
+            refs += list(getattr(a, "predictors", []) or [])
+            if a.type == "kaplan_meier" and a.group_by:
+                refs.append(a.group_by)
+            for attr in ("var", "row", "col", "before", "after",
+                         "variable", "compare_var", "time", "event",
+                         "outcome"):
                 single = getattr(a, attr, None)
                 if single:
                     refs.append(single)
