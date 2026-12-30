@@ -48,11 +48,12 @@ active"); `provenance` carries `effective_k` and `ci_level`.
 1. **`statistics` purpose → consent flags.** The consent block has no flag for
    it; the node currently requires BOTH `quality_followup` and `research`
    (fail-closed). Martin to confirm the mapping.
-2. **FHIR shape of the v1.0 fields is unverified.** The reader accepts
-   top-level `birth_month` / `consent_flags` / `federation_token`, an
-   extension whose URL ends in the field name, a `birthDate` of `YYYY-MM`,
-   and an identifier whose system contains `federation`. Check against the
-   Phase 1 CDR when it exists.
+2. **FHIR shape of the v1.0 fields (VERIFIED against `cdr.pdhc` `c111a4d`):**
+   `birthDate` (`YYYY-MM`), `urn:pdhc:fhir:extension:federation-token`
+   (`valueString`), and `urn:pdhc:fhir:extension:consent-flags` (FHIR R5
+   complex extension with 6 sub-extensions) are parsed directly by
+   `app/node/reader.py`, with fallback support for top-level keys and JSON
+   `valueString` extensions.
 3. The HLL sketch is attached once per node run (the cohort), not per
    partial; per-analysis missingness is not deduplicated.
 4. `min_completeness` is measured against the spec's declared variables, not

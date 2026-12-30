@@ -1112,3 +1112,71 @@ class TestPairedChange:
         # The partial that crossed the wire carries sums, not values.
         wire = json.dumps(run.to_json())
         assert not any(f"{v!r}" in wire for v in before[:5])
+
+
+class TestCdrV1FhirPatientFormat:
+    """Verify byte-for-byte alignment with cdr.pdhc c111a4d
+    `pseudonymised_format.fhir_extensions` + `birth_date_text`."""
+
+    def test_parses_cdr_v1_complex_consent_extension_and_federation_token(self):
+        from app.node.reader import _extended_demographics, _birth_year_of, _sex_of
+        from app.node.selection import consent_allows
+
+        token = "a" * 64
+        patient = {
+            "resourceType": "Patient",
+            "id": "pat-1",
+            "gender": "female",
+            "birthDate": "1982-04",
+            "extension": [
+                {
+                    "url": "urn:pdhc:fhir:extension:federation-token",
+                    "valueString": token,
+                },
+                {
+                    "url": "urn:pdhc:fhir:extension:consent-flags",
+                    "extension": [
+                        {"url": "quality_followup", "valueBoolean": True},
+                        {"url": "research", "valueBoolean": False},
+                        {"url": "sparr_active", "valueBoolean": False},
+                        {"url": "opt_out_secondary_use", "valueBoolean": False},
+                        {"url": "consent_version", "valueString": "v1.0"},
+                        {"url": "consent_updated_at", "valueString": "2026-12-30T08:00:00Z"},
+                    ],
+                },
+            ],
+        }
+        assert _birth_year_of(patient) == 1982
+        assert _sex_of(patient) == "female"
+        demo = _extended_demographics(patient)
+        assert demo["birth_month"] == 4
+        assert demo["federation_token"] == token
+        assert demo["consent_flags"] == {
+            "quality_followup": True,
+            "research": False,
+            "sparr_active": False,
+            "opt_out_secondary_use": False,
+        }
+        assert consent_allows(demo, "quality_registry") is True
+        assert consent_allows(demo, "research") is False
+
+    def test_malformed_empty_complex_consent_extension_fails_closed(self):
+        from app.node.reader import _extended_demographics
+        from app.node.selection import consent_allows
+
+        patient = {
+            "resourceType": "Patient",
+            "id": "pat-2",
+            "birthDate": "1980-01",
+            "extension": [
+                {
+                    "url": "urn:pdhc:fhir:extension:consent-flags",
+                    "extension": [],
+                },
+            ],
+        }
+        demo = _extended_demographics(patient)
+        assert "consent_flags" in demo
+        assert demo["consent_flags"] is None
+        assert consent_allows(demo, "quality_registry") is False
+        assert consent_allows(demo, "research") is False

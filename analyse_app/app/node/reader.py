@@ -574,9 +574,13 @@ def _birth_year_of(res: dict) -> int | None:
 CONSENT_FLAG_KEYS = ("quality_followup", "research", "sparr_active",
                      "opt_out_secondary_use")
 
-#: Where a FHIR Patient may carry the format's extra fields when they are not
-#: top-level keys. UNVERIFIED against a Phase 1 CDR (not yet deployed
-#: 2026-12-30): matched by suffix so either spelling works.
+#: Where a FHIR Patient carries the Common Pseudonymised CDR Format v1.0
+#: fields (verified against cdr.pdhc c111a4d `pseudonymised_format.py`):
+#:   - `birthDate`: `"YYYY-MM"`
+#:   - `urn:pdhc:fhir:extension:federation-token`: `{"url": ..., "valueString": "<hex>"}`
+#:   - `urn:pdhc:fhir:extension:consent-flags`: complex extension with nested
+#:     `extension: [{"url": "<key>", "valueBoolean"|"valueString": ...}, ...]`.
+#: Matched by suffix so legacy/test spellings also work.
 _EXT_SUFFIXES = {
     "consent_flags": ("consent_flags", "consent-flags"),
     "federation_token": ("federation_token", "federation-token"),
@@ -586,11 +590,26 @@ _EXT_SUFFIXES = {
 
 def _extension(res: dict, field: str) -> Any:
     for ext in res.get("extension") or []:
-        url = str((ext or {}).get("url") or "")
+        if not isinstance(ext, dict):
+            continue
+        url = str(ext.get("url") or "")
         if url.endswith(_EXT_SUFFIXES[field]):
             for key in ("valueString", "valueInteger", "valueCode"):
                 if key in ext:
                     return ext[key]
+            if "extension" in ext:
+                subs = ext.get("extension")
+                if not isinstance(subs, list) or not subs:
+                    return subs  # fail-closed: present but malformed/empty
+                parsed: dict[str, Any] = {}
+                for sub in subs:
+                    if not isinstance(sub, dict) or not sub.get("url"):
+                        return []  # fail-closed: present but malformed sub-extension
+                    if "valueBoolean" in sub:
+                        parsed[sub["url"]] = sub["valueBoolean"]
+                    elif "valueString" in sub:
+                        parsed[sub["url"]] = sub["valueString"]
+                return parsed
     return None
 
 
