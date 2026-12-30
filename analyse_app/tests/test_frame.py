@@ -124,6 +124,10 @@ class TestNothingIsSkippedSilently:
             "over_time": {"type": "over_time", "var": "a", "bin_days": 7,
                           "range_days": [0, 28]},
             "compare_groups": {"type": "compare_groups", "vars": ["a"]},
+            # Phase 3 (2026-12-30)
+            "crosstab": {"type": "crosstab", "row": "a", "col": "b"},
+            "paired_change": {"type": "paired_change", "before": "a",
+                              "after": "b"},
         }
         from app.spec.models import Analysis
         import typing

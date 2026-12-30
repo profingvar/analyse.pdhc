@@ -52,6 +52,14 @@ class Linkage(str, Enum):
     #: that one patient may be counted more than once.
     none = "none"
 
+    #: Phase 3 (2026-12-30, plan decision 1): each node attaches a
+    #: HyperLogLog sketch of its matched patients' study-scoped
+    #: `federation_token`s, and the coordinator merges the sketches into an
+    #: ESTIMATED deduplicated count. No individual token leaves a node, and
+    #: the figures themselves are still summed per source — the sketch only
+    #: reports how much the sources overlap. See app/privacy/hll.py.
+    federation_sketch = "federation_sketch"
+
     #: RETIRED 2026-09-24 (#687, operator decision). `keyed_hash` was shipped
     #: as a tested mechanism that could not be used: the CDR holds no
     #: personnummer, the ips token path was never specified, and the legal
@@ -291,11 +299,102 @@ class Completeness(_Strict):
     type: Literal["completeness"]
 
 
+class Crosstab(_Strict):
+    """F6 — two categorical variables against each other (Phase 3)."""
+    type: Literal["crosstab"]
+    row: str
+    col: str
+
+    @model_validator(mode="after")
+    def _distinct(self):
+        if self.row == self.col:
+            raise ValueError("crosstab: 'row' and 'col' must differ")
+        return self
+
+
+class PairedChange(_Strict):
+    """F10 — the same patients before and after (Phase 3).
+
+    ``before`` and ``after`` name two declared variables, typically the same
+    measurement in two windows relative to the CarePlan start. The change is
+    computed per patient AT THE NODE, so only n, ΣΔ and ΣΔ² cross the wire.
+    ``improved_when`` says which direction counts as better; without it the
+    result reports increases and decreases but no "% improved".
+    """
+    type: Literal["paired_change"]
+    before: str
+    after: str
+    improved_when: Literal["lower", "higher"] | None = None
+
+    @model_validator(mode="after")
+    def _distinct(self):
+        if self.before == self.after:
+            raise ValueError("paired_change: 'before' and 'after' must differ")
+        return self
+
+
 Analysis = Annotated[
     Union[Describe, Histogram, Frequency, Correlation, CompareGroups,
-          OverTime, Completeness],
+          OverTime, Completeness, Crosstab, PairedChange],
     Field(discriminator="type"),
 ]
+
+
+# ── run parameters (Phase 3) ──────────────────────────────────────────
+
+#: The anonymity threshold a spec asks for when it says nothing. A request is
+#: only ever a request: the node takes the stricter of this and its own floor.
+DEFAULT_SPEC_K_MIN = 5
+
+#: Confidence levels the UI offers. A closed set, so a CI in a report is
+#: always one a reader recognises.
+CI_LEVELS = (0.90, 0.95, 0.99)
+DEFAULT_CI_LEVEL = 0.95
+
+Sex = Literal["female", "male", "other", "unknown"]
+
+
+class CohortFilters(_Strict):
+    """Constrained, form-driven cohort filters, applied INSIDE each node.
+
+    Every filter can only narrow the cohort. A filter that leaves out
+    between 1 and k-1 patients makes the node withhold its figure — the same
+    difference-attack guard as for clinics and period (app/node/selection.py).
+    """
+    #: Age in whole years at ``reference_date``, from birth year + month.
+    age_min: int | None = Field(default=None, ge=0, le=120)
+    age_max: int | None = Field(default=None, ge=0, le=120)
+    #: Allowed values; a patient with no recorded sex counts as "unknown".
+    sex: list[Sex] | None = Field(default=None, min_length=1)
+    #: Extra consent purpose the patient's own consent flags must allow, on
+    #: top of the one implied by the spec's ``purpose``. Can only narrow.
+    consent: Literal["quality_followup", "research"] | None = None
+    #: Share of the spec's declared observation variables a patient must have
+    #: a value for (0.0–1.0).
+    min_completeness: float | None = Field(default=None, ge=0.0, le=1.0)
+    #: The date age is computed at (YYYY-MM-DD). Default: the last day of the
+    #: spec's period, or today when there is no period.
+    reference_date: str | None = Field(
+        default=None, pattern=r"^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$")
+
+    @field_validator("sex")
+    @classmethod
+    def _sex_unique(cls, v):
+        if v is not None and len(set(v)) != len(v):
+            raise ValueError("filters.sex: duplicate value")
+        return v
+
+    @model_validator(mode="after")
+    def _ordered(self):
+        if (self.age_min is not None and self.age_max is not None
+                and self.age_min > self.age_max):
+            raise ValueError("filters: age_min must not exceed age_max")
+        return self
+
+    @property
+    def needs_demographics(self) -> bool:
+        return (self.age_min is not None or self.age_max is not None
+                or self.sex is not None or self.consent is not None)
 
 
 # ── the spec ──────────────────────────────────────────────────────────
@@ -320,6 +419,25 @@ class AnalysisSpec(_Strict):
     #: is otherwise an error, not a warning: a patient counted in two groups
     #: silently breaks every between-group comparison.
     allow_overlapping_groups: bool = False
+
+    #: Phase 3 — the anonymity threshold this spec ASKS for. Every node
+    #: applies ``max(k_min, its own floor)``: a caller can make a figure
+    #: stricter, never looser. Left out of the canonical form at its default,
+    #: so specs hashed before the field existed keep their hash.
+    k_min: int = Field(default=DEFAULT_SPEC_K_MIN, ge=1, le=1000)
+    #: Phase 3 — confidence level for every interval in the results.
+    ci_level: float = DEFAULT_CI_LEVEL
+    #: Phase 3 — constrained cohort filters, applied at the node.
+    filters: CohortFilters | None = None
+
+    @field_validator("ci_level")
+    @classmethod
+    def _ci_level_known(cls, v):
+        for level in CI_LEVELS:
+            if abs(v - level) < 1e-9:
+                return level
+        raise ValueError(
+            f"ci_level must be one of {', '.join(str(x) for x in CI_LEVELS)}")
 
     @field_validator("sources")
     @classmethod
@@ -350,9 +468,10 @@ class AnalysisSpec(_Strict):
         # the node after the read has already happened.
         for i, a in enumerate(self.analyses):
             refs = list(getattr(a, "vars", []) or [])
-            single = getattr(a, "var", None)
-            if single:
-                refs.append(single)
+            for attr in ("var", "row", "col", "before", "after"):
+                single = getattr(a, attr, None)
+                if single:
+                    refs.append(single)
             for ref in refs:
                 if ref not in known:
                     raise ValueError(

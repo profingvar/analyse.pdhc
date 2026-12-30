@@ -1,6 +1,6 @@
 """Analysis engine: one module per type, each local / merge / finalize."""
-from . import (compare_groups, completeness, correlation, describe,
-               frequency, histogram, over_time, regression)
+from . import (compare_groups, completeness, correlation, crosstab, describe,
+               frequency, histogram, over_time, paired_change, regression)
 from .base import APPROXIMATE, EXACT, Partial, Result
 from .sketch import TDigest
 
@@ -13,6 +13,9 @@ REGISTRY = {
     compare_groups.KIND: compare_groups,
     over_time.KIND: over_time,
     completeness.KIND: completeness,
+    # Phase 3 (2026-12-30): F6 and F10, both in the spec's Analysis union.
+    crosstab.KIND: crosstab,
+    paired_change.KIND: paired_change,
     # #659: registered by kind so the coordinator dispatches uniformly; the
     # local/merge/finalize triple is named per model rather than generic.
     #
@@ -38,4 +41,5 @@ REGISTRY = {
 
 __all__ = ["Partial", "Result", "EXACT", "APPROXIMATE", "TDigest",
            "REGISTRY", "describe", "histogram", "frequency", "correlation",
-           "compare_groups", "over_time", "completeness", "regression"]
+           "compare_groups", "over_time", "completeness", "regression",
+           "crosstab", "paired_change"]

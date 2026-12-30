@@ -21,6 +21,7 @@ from typing import Any, Sequence
 from app.privacy.disclosure import DisclosurePolicy, safe_summary
 
 from .base import EXACT, Partial, Result, _merge_by_source
+from .ci import DEFAULT_CI_LEVEL, stamp, t_crit
 
 #: What `n` counts. A node older than 2026-12-24 counted measurements and does
 #: not say so; its figures must not be merged with these.
@@ -104,7 +105,8 @@ def merge(partials: Sequence[Partial]) -> Partial:
         "bins": bins, "outside": any(p.data["outside"] for p in parts)})
 
 
-def finalize(partial: Partial, policy: DisclosurePolicy) -> Result:
+def finalize(partial: Partial, policy: DisclosurePolicy, *,
+             ci_level: float = DEFAULT_CI_LEVEL) -> Result:
     d = partial.data
     lo, step = d["range_days"][0], d["bin_days"]
     out = []
@@ -114,27 +116,32 @@ def finalize(partial: Partial, policy: DisclosurePolicy) -> Result:
         label = f"day {lo + i * step}–{lo + (i + 1) * step - 1}"
         if n == 0 and b.get("left_out"):
             hidden += 1
-            out.append({"label": label, "n": "<k", "mean": "<k",
-                        "ci95": None})
+            out.append(stamp({"label": label, "n": "<k", "mean": "<k",
+                              "ci95": None}, None, ci_level))
             continue
         if n == 0:
-            out.append({"label": label, "n": 0, "mean": None, "ci95": None})
+            out.append(stamp({"label": label, "n": 0, "mean": None,
+                              "ci95": None}, None, ci_level))
             continue
         mean = b["sum"] / n
         safe = safe_summary(n, mean, None, policy)
         if safe["suppressed"]:
             hidden += 1
-            out.append({"label": label, "n": "<k", "mean": "<k",
-                        "ci95": None})
+            out.append(stamp({"label": label, "n": "<k", "mean": "<k",
+                              "ci95": None}, None, ci_level))
             continue
         var = max((b["sumsq"] - n * mean * mean) / (n - 1), 0.0) if n > 1 else 0.0
         sd = math.sqrt(var)
         ci = None
+        band = None
         if n > 1 and sd > 0:
             from scipy import stats as _st
             half = _st.t.ppf(0.975, n - 1) * sd / math.sqrt(n)
             ci = [mean - half, mean + half]
-        out.append({"label": label, "n": n, "mean": mean, "ci95": ci})
+            half_l = t_crit(ci_level, n - 1) * sd / math.sqrt(n)
+            band = [mean - half_l, mean + half_l]
+        out.append(stamp({"label": label, "n": n, "mean": mean, "ci95": ci},
+                         band, ci_level))
 
     notes = ["Time is counted in days from each patient's own index event, "
              "not by calendar date.",
@@ -147,4 +154,4 @@ def finalize(partial: Partial, policy: DisclosurePolicy) -> Result:
         notes.append("Some measurements fell outside the chosen time range "
                      "and are not shown.")
     return Result(kind=KIND, exactness=EXACT, by_source=partial.by_source,
-                  notes=notes, pooled={"bins": out})
+                  notes=notes, pooled={"bins": out, "ci_level": ci_level})

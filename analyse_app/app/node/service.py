@@ -131,7 +131,10 @@ def handle_run(payload: dict[str, Any], ctx: NodeContext, *,
     project_key = ProjectKey.from_env(project_id)
 
     requested = payload.get("k_min")
-    requested_disclosure = (DisclosurePolicy(k_min=int(requested))
+    # `requested`, not a policy: a coordinator asking for k=3 on a k=5 node is
+    # not an error, it simply gets 5. Before Phase 3 this built a policy with
+    # the platform floor and so REFUSED a k below 5 instead of ignoring it.
+    requested_disclosure = (DisclosurePolicy.requested(int(requested))
                             if requested is not None else None)
 
     cohort = ctx.cohort_source.resolve(spec)

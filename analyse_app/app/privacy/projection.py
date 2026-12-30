@@ -43,6 +43,11 @@ NEVER_PROJECTABLE = frozenset({
     "free_text", "note", "notes", "comment", "narrative", "text",
     "patient_guid",    # the raw key: pseudonymised before anything else
     "birth_date", "date_of_birth", "dob",
+    # Phase 3: the cross-region linkage token and the consent block are read
+    # by the node to deduplicate and to gate; neither is ever an analysis
+    # variable. The token leaves a node only inside a HyperLogLog sketch.
+    "federation_token", "demographics.federation_token",
+    "consent_flags", "demographics.consent_flags",
 })
 
 

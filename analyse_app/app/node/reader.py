@@ -265,6 +265,7 @@ class NodeReader:
     def read_demographics(self, *, purpose: str,
                           patient_guids: Iterable[str],
                           research_projects: Iterable[str] = (),
+                          extended: bool = False,
                           ) -> dict[str, dict[str, Any]]:
         """Sex and birth year per patient, from the SAME CDR (2026-11-20).
 
@@ -277,6 +278,14 @@ class NodeReader:
         Only two fields leave this function: `sex` (FHIR gender) and
         `birth_year` (an int). A full birthDate, a name, an identifier — none
         of it is read into the result, whatever the resource holds.
+
+        ``extended=True`` (Phase 3) adds what the Common Pseudonymised CDR
+        Format v1.0 carries for local gating, and only when present:
+        ``birth_month`` (1-12, never the day), ``consent_flags`` (the compact
+        consent block, copied as booleans) and ``federation_token`` (kept on
+        the node: it feeds the HyperLogLog sketch and is never projected).
+        A key that is absent from the resource is absent here, so "no consent
+        block" stays distinguishable from "a consent block saying no".
         """
         guids = sorted({g for g in patient_guids if g})
         out: dict[str, dict[str, Any]] = {}
@@ -300,8 +309,11 @@ class NodeReader:
                         "the CDR returned a Patient that was not asked about "
                         f"({str(guid)[:8]}…) — this read is wider than the "
                         "cohort it was asked for")
-                out[guid] = {"sex": _sex_of(res),
-                             "birth_year": _birth_year_of(res)}
+                rec = {"sex": _sex_of(res),
+                       "birth_year": _birth_year_of(res)}
+                if extended:
+                    rec.update(_extended_demographics(res))
+                out[guid] = rec
         return out
 
     def _get_checked(self, resource_type: str, params: dict[str, Any],
@@ -555,6 +567,87 @@ def _birth_year_of(res: dict) -> int | None:
     if len(raw) >= 4 and raw[:4].isdigit():
         return int(raw[:4])
     return None
+
+
+#: Booleans the consent block may carry (plan §1.3). Anything else in the
+#: block is ignored rather than copied: only these gate a read.
+CONSENT_FLAG_KEYS = ("quality_followup", "research", "sparr_active",
+                     "opt_out_secondary_use")
+
+#: Where a FHIR Patient may carry the format's extra fields when they are not
+#: top-level keys. UNVERIFIED against a Phase 1 CDR (not yet deployed
+#: 2026-12-30): matched by suffix so either spelling works.
+_EXT_SUFFIXES = {
+    "consent_flags": ("consent_flags", "consent-flags"),
+    "federation_token": ("federation_token", "federation-token"),
+    "birth_month": ("birth_month", "birth-month"),
+}
+
+
+def _extension(res: dict, field: str) -> Any:
+    for ext in res.get("extension") or []:
+        url = str((ext or {}).get("url") or "")
+        if url.endswith(_EXT_SUFFIXES[field]):
+            for key in ("valueString", "valueInteger", "valueCode"):
+                if key in ext:
+                    return ext[key]
+    return None
+
+
+def _birth_month_of(res: dict) -> int | None:
+    raw = res.get("birth_month")
+    if raw is None:
+        raw = _extension(res, "birth_month")
+    if raw is None:
+        text = str(res.get("birthDate") or "")
+        raw = text[5:7] if len(text) >= 7 and text[4] == "-" else None
+    try:
+        month = int(raw) if raw is not None else None
+    except (TypeError, ValueError):
+        return None
+    return month if month is not None and 1 <= month <= 12 else None
+
+
+def _consent_flags_of(res: dict) -> tuple[bool, Any]:
+    """(present, flags). ``flags`` is a dict of booleans, or None when the
+    block is present but unreadable — which gates as a refusal."""
+    if "consent_flags" in res:
+        raw = res.get("consent_flags")
+    else:
+        raw = _extension(res, "consent_flags")
+        if raw is None:
+            return False, None
+    if isinstance(raw, str):
+        import json
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return True, None
+    if not isinstance(raw, dict):
+        return True, None
+    return True, {k: raw[k] for k in CONSENT_FLAG_KEYS
+                  if isinstance(raw.get(k), bool)}
+
+
+def _federation_token_of(res: dict) -> str | None:
+    tok = res.get("federation_token") or _extension(res, "federation_token")
+    if not tok:
+        for ident in res.get("identifier") or []:
+            if "federation" in str((ident or {}).get("system") or ""):
+                tok = ident.get("value")
+                break
+    return str(tok) if tok else None
+
+
+def _extended_demographics(res: dict) -> dict[str, Any]:
+    out: dict[str, Any] = {"birth_month": _birth_month_of(res)}
+    present, flags = _consent_flags_of(res)
+    if present:
+        out["consent_flags"] = flags
+    tok = _federation_token_of(res)
+    if tok:
+        out["federation_token"] = tok
+    return out
 
 
 def _subject_guid(res: dict) -> str | None:

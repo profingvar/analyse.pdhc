@@ -28,7 +28,7 @@ permitted_purposes:
 
 # Analysis types permitted. Absent means all of:
 #   describe, histogram, frequency, correlation,
-#   compare_groups, over_time, completeness
+#   compare_groups, over_time, completeness, crosstab, paired_change
 permitted_analyses:
   - describe
   - frequency
@@ -48,6 +48,11 @@ may_use_other_orgs_rows: false
 
 # synthetic | live. Live also requires an explicit allow_live at run time.
 data_mode: synthetic
+
+# Phase 3: read each patient's own consent_flags block (Common Pseudonymised
+# CDR Format v1.0) on every run and enforce it at this node, fail-closed.
+# Needed where the CDR has no eps link (cdrnorrland). Default false.
+local_consent_flags: false
 ```
 
 ## Why the defaults lean the way they do
@@ -77,7 +82,9 @@ Checked **before anything is read**:
 2. every analysis type is in `permitted_analyses`, else refuse
 3. `data_mode` is synthetic, or `allow_live` was passed deliberately
 
-Then, per run: `k_min` is applied at the node, and again at the coordinator
+Then, per run: the node applies `effective_k = max(spec k_min, coordinator
+request, this policy's k_min)` (Phase 3) — a caller can make a figure
+stricter, never looser — and stamps it on its answer. It is applied at the node, and again at the coordinator
 under the **strictest** contributing policy. `may_pool: false` keeps this
 node's figures out of the pooled total; they are reported for this source
 alone, and the result says so in words.

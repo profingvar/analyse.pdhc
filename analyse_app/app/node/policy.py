@@ -16,7 +16,8 @@ from typing import Any
 
 import yaml
 
-from app.privacy.disclosure import DEFAULT_K_MIN, DisclosurePolicy
+from app.privacy.disclosure import (
+    DEFAULT_K_MIN, DisclosurePolicy, effective_k)
 from app.spec import Purpose
 
 #: The analyses a node may be asked to run. Names match the spec's analysis
@@ -24,6 +25,8 @@ from app.spec import Purpose
 ALL_ANALYSES = frozenset({
     "describe", "histogram", "frequency", "correlation",
     "compare_groups", "over_time", "completeness",
+    # Phase 3 (2026-12-30): F6 and F10.
+    "crosstab", "paired_change",
 })
 
 
@@ -70,6 +73,14 @@ class NodePolicy:
     #: synthetic | live. Live requires a deliberate change and is logged.
     data_mode: str = "synthetic"
 
+    #: Phase 3 — read each patient's own `consent_flags` block (Common
+    #: Pseudonymised CDR Format v1.0) on EVERY run and enforce it locally,
+    #: fail-closed. For a CDR with no eps link (cdrnorrland) this is the only
+    #: consent gate. Off by default: a CDR that does not carry the block yet
+    #: keeps the ips consent join on the read as its gate. A spec with cohort
+    #: filters or federation_sketch linkage reads the block regardless.
+    local_consent_flags: bool = False
+
     raw: dict[str, Any] = field(default_factory=dict)
 
     @classmethod
@@ -85,7 +96,8 @@ class NodePolicy:
         known = {"node_id", "cdr_base_url", "source_clinic_id",
                  "permitted_purposes",
                  "permitted_analyses", "k_min", "may_pool",
-                 "may_use_other_orgs_rows", "data_mode"}
+                 "may_use_other_orgs_rows", "data_mode",
+                 "local_consent_flags"}
         unknown = set(blob) - known
         if unknown:
             # Loud, not ignored: a misspelled key in a policy file is a
@@ -121,7 +133,9 @@ class NodePolicy:
             may_pool=bool(blob.get("may_pool", True)),
             may_use_other_orgs_rows=bool(
                 blob.get("may_use_other_orgs_rows", False)),
-            data_mode=mode, raw=blob,
+            data_mode=mode,
+            local_consent_flags=bool(blob.get("local_consent_flags", False)),
+            raw=blob,
         )
 
     # ── enforcement ───────────────────────────────────────────────────
@@ -149,3 +163,8 @@ class NodePolicy:
         """
         mine = DisclosurePolicy(k_min=self.k_min, floor=self.k_min)
         return mine if requested is None else mine.stricter_of(requested)
+
+    def effective_k(self, requested: int | None) -> int:
+        """``max(requested, k_min)`` — Phase 3's anonymity selector, bounded
+        below by this organisation's floor."""
+        return effective_k(requested, self.k_min)

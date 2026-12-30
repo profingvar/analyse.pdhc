@@ -18,12 +18,15 @@ Three things this has to get right:
 """
 from __future__ import annotations
 
+import inspect
 from dataclasses import dataclass, field
 from typing import Any
 
 from app.engine import REGISTRY
 from app.engine.base import Partial
-from app.privacy.disclosure import SUPPRESSED, DisclosurePolicy
+from app.privacy.disclosure import (
+    SUPPRESSED, DisclosurePolicy, anonymity_caption)
+from app.privacy.hll import HLLError, HyperLogLog
 from app.spec import AnalysisSpec, provenance
 
 
@@ -42,14 +45,30 @@ class RunResult:
     sources: list[SourceStatus] = field(default_factory=list)
     provenance: dict[str, Any] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
+    #: Phase 3 — travelling-patient deduplication, present only under
+    #: `federation_sketch` linkage.
+    deduplication: dict[str, Any] | None = None
 
     def to_json(self) -> dict[str, Any]:
-        return {
+        out = {
             "results": self.results,
             "sources": [s.__dict__ for s in self.sources],
             "provenance": self.provenance,
             "notes": list(self.notes),
         }
+        if self.deduplication is not None:
+            out["deduplication"] = self.deduplication
+        return out
+
+
+def _finalize(module, partial: Partial, policy: DisclosurePolicy,
+              ci_level: float):
+    """Call `finalize`, passing the confidence level to the engines that
+    report intervals. Engines without intervals keep their two-argument
+    signature, so adding a level never touches them."""
+    if "ci_level" in inspect.signature(module.finalize).parameters:
+        return module.finalize(partial, policy, ci_level=ci_level)
+    return module.finalize(partial, policy)
 
 
 def _size(p: Partial, patients: dict[str, Any]) -> int:
@@ -84,7 +103,8 @@ def _holds_suppressed(value: Any) -> bool:
 
 
 def _safe_by_source(module, parts: list[Partial],
-                    policy: DisclosurePolicy) -> dict[str, dict[str, Any]]:
+                    policy: DisclosurePolicy,
+                    ci_level: float = 0.95) -> dict[str, dict[str, Any]]:
     """Each source's figure under the SAME rules as the pooled one.
 
     Until 2026-12-24 the raw sums and counts were passed through here, and one
@@ -92,7 +112,8 @@ def _safe_by_source(module, parts: list[Partial],
     correctly hidden. If any source has something to hide, none is shown: the
     hidden one would be the pooled figure minus the others.
     """
-    figures = {p.source: module.finalize(module.merge([p]), policy).pooled
+    figures = {p.source: _finalize(module, module.merge([p]), policy,
+                                   ci_level).pooled
                for p in parts if p.source is not None}
     if any(_holds_suppressed(f) for f in figures.values()):
         return {src: {"suppressed": True} for src in figures}
@@ -165,6 +186,11 @@ def combine(spec: AnalysisSpec, node_runs: list[dict[str, Any]], *,
     for src in [r["node_id"] for r in poolable]:
         if src in policies:
             merged_policy = merged_policy.stricter_of(policies[src])
+    # Phase 3: the spec's own k is a request — it can raise the merged
+    # threshold above every node's floor, and can never lower it.
+    merged_policy = merged_policy.stricter_of(
+        DisclosurePolicy.requested(spec.k_min))
+    ci_level = spec.ci_level
 
     k = merged_policy.k_min
     patients = {r["node_id"]: r.get("n_patients", 0) for r in node_runs}
@@ -225,8 +251,12 @@ def combine(spec: AnalysisSpec, node_runs: list[dict[str, Any]], *,
         if hasattr(module, "drop_exposed"):
             parts = module.drop_exposed(parts, k)
         merged = module.merge(parts)
-        result = module.finalize(merged, merged_policy).to_json()
-        result["by_source"] = _safe_by_source(module, parts, merged_policy)
+        result = _finalize(module, merged, merged_policy, ci_level).to_json()
+        result["by_source"] = _safe_by_source(module, parts, merged_policy,
+                                              ci_level)
+        result.setdefault("metadata", {}).update(
+            effective_k=k, ci_level=ci_level,
+            anonymity=anonymity_caption(k))
         if isinstance(key, int) and key < len(spec.analyses):
             result["analysis_index"] = key
             a = spec.analyses[key]
@@ -240,4 +270,103 @@ def combine(spec: AnalysisSpec, node_runs: list[dict[str, Any]], *,
                        for r in node_runs},
         snapshots=snapshots or {})
     out.provenance["k_min_applied"] = merged_policy.k_min
+    out.provenance["effective_k"] = merged_policy.k_min
+    out.provenance["ci_level"] = ci_level
+
+    if spec.linkage.value == "federation_sketch":
+        out.deduplication = deduplicate(
+            [r for r in poolable], k, out.notes)
     return out
+
+
+def deduplicate(runs: list[dict[str, Any]], k: int,
+                notes: list[str]) -> dict[str, Any]:
+    """Travelling patients (plan §2): merge the nodes' HyperLogLog sketches.
+
+    ``n_sum`` is the patients summed over sources, counting a patient in two
+    regions twice; ``n_unique_estimated`` is the merged sketch's estimate of
+    distinct patients. Their difference is the overlap. Every overlap figure —
+    the total and each pair of sources — is hidden when it is 1..k-1: a
+    handful of travellers between two regions is a small, findable group.
+    When the total overlap is hidden, ``n_unique_estimated`` is too, since
+    it would give the overlap back by subtraction.
+    """
+    sketches: dict[str, HyperLogLog] = {}
+    untokened: dict[str, int] = {}
+    sizes: dict[str, int] = {}
+    for run in runs:
+        src = run.get("node_id")
+        blob = run.get("federation_sketch")
+        n = run.get("n_patients")
+        if not blob or not isinstance(n, int):
+            continue
+        try:
+            sketches[src] = HyperLogLog.from_json(blob)
+        except HLLError as e:
+            notes.append(f"'{src}': its patient sketch could not be read "
+                         f"({e}), so it is not in the overlap estimate.")
+            continue
+        untokened[src] = int(blob.get("untokened", 0) or 0)
+        sizes[src] = n
+    missing = sorted(str(r.get("node_id")) for r in runs
+                     if r.get("node_id") not in sketches)
+    if len(sketches) < 1:
+        notes.append("No source sent a patient sketch, so patients who are "
+                     "in more than one source cannot be estimated.")
+        return {"method": "hyperloglog", "sources": [],
+                "sources_without_sketch": missing,
+                "n_sum": None, "n_unique_estimated": None,
+                "overlap_estimated": None, "pairwise_overlap": {}}
+
+    ps = {s.p for s in sketches.values()}
+    if len(ps) > 1:
+        notes.append("The sources sent sketches of different precision, so "
+                     "they cannot be combined.")
+        return {"method": "hyperloglog", "sources": sorted(sketches),
+                "sources_without_sketch": missing, "n_sum": None,
+                "n_unique_estimated": None, "overlap_estimated": None,
+                "pairwise_overlap": {}}
+
+    def union(names) -> int:
+        acc = HyperLogLog(p=next(iter(ps)))
+        for nme in names:
+            acc.merge(sketches[nme])
+        return acc.count() + sum(untokened[nme] for nme in names)
+
+    names = sorted(sketches)
+    n_sum = sum(sizes[nme] for nme in names)
+    # Never above the sum: an estimate cannot have more patients than the
+    # sources hold between them.
+    n_unique = min(union(names), n_sum)
+    overlap = n_sum - n_unique
+
+    def hide(v: int):
+        return SUPPRESSED if 0 < v < k else v
+
+    pairwise: dict[str, Any] = {}
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            ov = max(sizes[a] + sizes[b] - min(union([a, b]),
+                                               sizes[a] + sizes[b]), 0)
+            pairwise[f"{a}|{b}"] = hide(ov)
+    hidden_total = 0 < overlap < k
+    if hidden_total or any(v == SUPPRESSED for v in pairwise.values()):
+        notes.append(
+            f"Some overlap between sources is hidden: fewer than {k} "
+            f"patients appear in more than one, and a group that small "
+            f"could be identified.")
+    rel = 1.04 / (2 ** (next(iter(ps)) / 2))
+    notes.append(
+        f"Distinct patients across sources are ESTIMATED from sketches "
+        f"(typical error about {rel * 100:.1f} %); no patient token left any "
+        f"source.")
+    return {
+        "method": "hyperloglog", "p": next(iter(ps)),
+        "relative_error": rel,
+        "sources": names, "sources_without_sketch": missing,
+        "n_sum": n_sum,
+        "n_unique_estimated": SUPPRESSED if hidden_total else n_unique,
+        "overlap_estimated": hide(overlap),
+        "pairwise_overlap": pairwise,
+        "effective_k": k,
+    }

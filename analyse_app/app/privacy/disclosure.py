@@ -83,6 +83,39 @@ class DisclosurePolicy:
         )
 
 
+    @classmethod
+    def requested(cls, k: int) -> "DisclosurePolicy":
+        """What a CALLER asks for (Phase 3): a threshold of ``k``.
+
+        Built with ``floor=k`` so a request below the platform default is a
+        valid object rather than an error — it is not a policy anyone has to
+        honour. Combined with a node's own policy through ``stricter_of`` it
+        can only raise that node's threshold, never lower it. Correlations
+        keep their own higher minimum, raised with ``k`` when ``k`` exceeds it.
+        """
+        k = int(k)
+        if k < 1:
+            raise DisclosureError("a requested k must be at least 1")
+        return cls(k_min=k, floor=k,
+                   correlation_min_n=max(DEFAULT_CORRELATION_MIN_N, k))
+
+
+def effective_k(requested: int | None, floor: int) -> int:
+    """``max(requested, floor)`` — the ONLY way a requested k is applied.
+
+    A caller can make anonymity stricter than the node's floor and never
+    looser. ``None`` means "no request", which is the floor.
+    """
+    return max(int(requested), int(floor)) if requested is not None \
+        else int(floor)
+
+
+def anonymity_caption(k: int, *, secondary: bool = True) -> str:
+    """The line every chart, table and export carries (plan §4)."""
+    tail = " · Secondary suppression active" if secondary else ""
+    return f"Anonymity threshold: k ≥ {k}{tail}"
+
+
 # ── counts ────────────────────────────────────────────────────────────
 
 def suppress_counts(counts: Mapping[str, int],

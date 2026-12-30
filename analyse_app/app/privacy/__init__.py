@@ -8,7 +8,7 @@ from .disclosure import (
     DEFAULT_CORRELATION_MIN_N, DEFAULT_K_MIN, DEFAULT_PERCENTILE_RANGE,
     ADVISORY, HARD, SUPPRESSED, DifferencingGuard, DisclosureError,
     DisclosurePolicy,
-    SuppressedTable, merge_small_bins, round_for_public, safe_correlation,
+    SuppressedTable, anonymity_caption, effective_k, merge_small_bins, round_for_public, safe_correlation,
     safe_group_comparison, safe_range, safe_summary, suppress_counts,
     suppress_table,
 )
@@ -34,7 +34,8 @@ __all__ = [
     "DisclosurePolicy", "DisclosureError", "SuppressedTable", "SUPPRESSED",
     "suppress_counts", "suppress_table", "safe_summary", "safe_correlation",
     "safe_group_comparison", "safe_range", "merge_small_bins",
-    "round_for_public", "DifferencingGuard",
+    "round_for_public", "DifferencingGuard", "effective_k",
+    "anonymity_caption",
     "DEFAULT_K_MIN", "DEFAULT_CORRELATION_MIN_N", "DEFAULT_PERCENTILE_RANGE",
     "ADVISORY", "HARD",
 ]

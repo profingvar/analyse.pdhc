@@ -38,10 +38,12 @@ from app.node.frame import build as build_frame, series
 from app.privacy import (
     ProjectKey, build_allowlist, coarsen_rows, project, pseudonymise)
 from app.privacy.disclosure import DisclosurePolicy
-from app.spec import AnalysisSpec
+from app.privacy.hll import sketch_of
+from app.spec import AnalysisSpec, Linkage
 
 from . import cohort_criteria
-from .selection import WITHHELD, select
+from .selection import (
+    WITHHELD, completeness_filter, consent_gate, demographic_filters, select)
 from .policy import NodePolicy, PolicyError
 from .reader import ConsentUnavailable, NodeReader
 
@@ -59,11 +61,26 @@ class NodeRun:
     excluded: dict[str, int] = field(default_factory=dict)
     may_pool: bool = True
     notes: list[str] = field(default_factory=list)
+    #: Phase 3 — the threshold this node actually applied:
+    #: max(spec / coordinator request, this node's floor).
+    effective_k: int | None = None
+    ci_level: float | None = None
+    #: Phase 3 — HyperLogLog registers over the matched patients'
+    #: federation tokens (never the tokens). Present only under
+    #: `federation_sketch` linkage and only for >= effective_k patients.
+    federation_sketch: dict[str, Any] | None = None
 
     def to_json(self) -> dict[str, Any]:
-        return {"node_id": self.node_id, "partials": self.partials,
-                "n_patients": self.n_patients, "excluded": self.excluded,
-                "may_pool": self.may_pool, "notes": list(self.notes)}
+        out = {"node_id": self.node_id, "partials": self.partials,
+               "n_patients": self.n_patients, "excluded": self.excluded,
+               "may_pool": self.may_pool, "notes": list(self.notes)}
+        if self.effective_k is not None:
+            out["effective_k"] = self.effective_k
+        if self.ci_level is not None:
+            out["ci_level"] = self.ci_level
+        if self.federation_sketch is not None:
+            out["federation_sketch"] = self.federation_sketch
+        return out
 
 
 def check_data_mode(policy: NodePolicy, *, allow_live: bool = False) -> None:
@@ -90,7 +107,14 @@ def run_spec(spec: AnalysisSpec, policy: NodePolicy, reader: NodeReader, *,
     check_data_mode(policy, allow_live=allow_live)
 
     run = NodeRun(node_id=policy.node_id, may_pool=policy.may_pool)
-    disclosure = policy.disclosure(requested_disclosure)
+    # Phase 3: effective_k = max(spec's k, coordinator's request, this
+    # node's floor). Every combination goes through `stricter_of`, so no
+    # request — from the spec or from the wire — can lower the floor.
+    disclosure = policy.disclosure(requested_disclosure).stricter_of(
+        DisclosurePolicy.requested(spec.k_min))
+    run.effective_k = disclosure.k_min
+    run.ci_level = spec.ci_level
+    k = disclosure.k_min
 
     # 3 — spärr, before the read
     blocked = reader.excluded_by_spärr(
@@ -107,6 +131,30 @@ def run_spec(spec: AnalysisSpec, policy: NodePolicy, reader: NodeReader, *,
             "one of them has blocked it. Loosening the cohort criteria will "
             "not change that.")
         return run
+
+    # 3b — Phase 3: each patient's OWN consent block, before the observation
+    # read, so an opted-out patient's measurements are never read at all.
+    # Read only when something needs it: cohort filters, a federation sketch,
+    # or a node policy that enforces local consent flags on every run.
+    extended = (spec.filters is not None
+                or spec.linkage == Linkage.federation_sketch
+                or policy.local_consent_flags)
+    demographics: dict[str, dict] = {}
+    if extended:
+        demographics = reader.read_demographics(
+            purpose=spec.purpose.value, patient_guids=eligible,
+            research_projects=research_projects, extended=True)
+        allowed, refused = consent_gate(
+            eligible, demographics, spec.purpose.value,
+            spec.filters.consent if spec.filters else None)
+        if refused:
+            run.excluded["consent_flags"] = refused
+            eligible = [g for g in eligible if g in allowed]
+        if not eligible:
+            run.notes.append(
+                "No patient in this cohort could be used at this source: "
+                "their own consent settings do not allow this purpose.")
+            return run
 
     # 4 — read, purpose declared so the consent join runs; 503 propagates
     rows = reader.read_observations(
@@ -129,8 +177,8 @@ def run_spec(spec: AnalysisSpec, policy: NodePolicy, reader: NodeReader, *,
     # on a real node, so every spec reading sex reported it "(missing)" for
     # every patient. Read only when the spec asks for it: a field nobody
     # analyses is not read.
-    demographics: dict[str, dict] = {}
-    if any(v.from_.startswith("demographics.") for v in spec.variables):
+    if not extended and any(v.from_.startswith("demographics.")
+                            for v in spec.variables):
         demographics = reader.read_demographics(
             purpose=spec.purpose.value, patient_guids=eligible,
             research_projects=research_projects)
@@ -139,6 +187,23 @@ def run_spec(spec: AnalysisSpec, policy: NodePolicy, reader: NodeReader, *,
     not_returned = len(set(eligible) - seen)
     if not_returned:
         run.excluded["not_returned"] = not_returned
+
+    # 4b' — Phase 3: age and sex filters, over the patients this source
+    # actually holds rows for. Same guard as clinics and period below.
+    if spec.filters is not None and spec.filters.needs_demographics:
+        keep, _, safe = demographic_filters(seen, demographics, spec, k)
+        if not safe:
+            run.n_patients = WITHHELD
+            run.notes.append(
+                "The chosen age or sex filter leaves out so few patients that "
+                "their values could be worked out by comparing with a wider "
+                "question, so this source gives no figure.")
+            return run
+        rows = [r for r in rows if r.get("patient_guid") in keep]
+        if seen and not keep:
+            run.notes.append("No patient at this source matches the chosen "
+                             "age or sex.")
+            return run
 
     # 4c — the chosen clinics and period. Here, while a row still has its date.
     had_rows = bool(rows)
@@ -198,20 +263,29 @@ def run_spec(spec: AnalysisSpec, policy: NodePolicy, reader: NodeReader, *,
     # for them would move them from `not_returned` into a cohort exclusion
     # that did not happen.
     if demographics:
-        rows = [dict(r, demographics=demographics[r["patient_guid"]])
-                if r.get("patient_guid") in demographics else r
+        # The consent block and the federation token gate and deduplicate
+        # here; they are not analysis fields and are not attached.
+        shown = {g: {k_: v for k_, v in d.items()
+                     if k_ not in ("consent_flags", "federation_token")}
+                 for g, d in demographics.items()}
+        rows = [dict(r, demographics=shown[r["patient_guid"]])
+                if r.get("patient_guid") in shown else r
                 for r in rows]
 
     # 5b — pseudonymise, then project. Pseudonym first, so the raw guid is
     # gone before a record is built rather than being carried and dropped.
     allowlist = build_allowlist(spec)
     projected = []
+    token_of: dict[str, str] = {}
     for r in rows:
         guid = r.get("patient_guid")
         if not guid:
             continue
         enriched = dict(r)
         enriched["pid"] = pseudonymise(guid, project_key)
+        tok = (demographics.get(guid) or {}).get("federation_token")
+        if tok:
+            token_of[enriched["pid"]] = tok
         enriched["source"] = policy.node_id
         projected.append(project(enriched, allowlist))
 
@@ -254,6 +328,29 @@ def run_spec(spec: AnalysisSpec, policy: NodePolicy, reader: NodeReader, *,
     # over every observation regardless of which variable it named.
     frame = build_frame(projected, spec)
 
+    # Phase 3 — minimum completeness, over the wide frame (it is a property
+    # of a patient's whole record, not of any one row).
+    frame, dropped, safe = completeness_filter(frame, spec, k)
+    if not safe:
+        run.n_patients = WITHHELD
+        run.notes.append(
+            "The chosen minimum completeness leaves out so few patients that "
+            "their values could be worked out by comparing with a wider "
+            "question, so this source gives no figure.")
+        return run
+    if dropped:
+        kept_pids = {rec["pid"] for rec in frame}
+        projected = [p for p in projected if p.get("pid") in kept_pids]
+        run.n_patients = len(kept_pids)
+        if not frame:
+            run.notes.append("No patient at this source meets the chosen "
+                             "minimum completeness.")
+            return run
+
+    # Phase 3 — the federation sketch (travelling patients, plan §2).
+    if spec.linkage == Linkage.federation_sketch:
+        _attach_sketch(run, frame, token_of, k)
+
     for index, analysis in enumerate(spec.analyses):
         module = REGISTRY.get(analysis.type)
         if module is None:
@@ -287,6 +384,29 @@ def run_spec(spec: AnalysisSpec, policy: NodePolicy, reader: NodeReader, *,
     return run
 
 
+def _attach_sketch(run: NodeRun, frame: list[dict],
+                   token_of: dict[str, str], k: int) -> None:
+    """Attach a HyperLogLog sketch of the cohort's federation tokens.
+
+    Only when it describes at least k patients, and only when every patient
+    in the cohort has a token or at least k do not: the coordinator adds the
+    untokened patients to the estimate as distinct, and a count of 1..k-1
+    patients without a token would be a small count published around k.
+    """
+    pids = {rec["pid"] for rec in frame if rec.get("pid")}
+    tokens = {token_of[p] for p in pids if p in token_of}
+    untokened = len(pids) - len({p for p in pids if p in token_of})
+    if len(tokens) < k or 0 < untokened < k:
+        run.notes.append(
+            "Too few patients at this source carry a federation token to "
+            "estimate overlap with other sources safely, so no sketch was "
+            "sent.")
+        return
+    sketch = sketch_of(tokens).to_json()
+    sketch["untokened"] = untokened
+    run.federation_sketch = sketch
+
+
 class DispatchError(RuntimeError):
     """This analysis cannot be computed here, and the reason is reportable."""
 
@@ -318,7 +438,19 @@ def _dispatch(module, analysis, frame, rows, spec, policy: NodePolicy,
     if kind == "correlation":
         cols = {name: _values(frame, name) for name in analysis.vars}
         return module.local(cols, source=policy.node_id,
-                            method=analysis.method)
+                            method=analysis.method, k_min=disclosure.k_min,
+                            order=list(analysis.vars))
+
+    if kind == "crosstab":
+        return module.local(_values(frame, analysis.row),
+                            _values(frame, analysis.col),
+                            source=policy.node_id)
+
+    if kind == "paired_change":
+        return module.local(_values(frame, analysis.before),
+                            _values(frame, analysis.after),
+                            source=policy.node_id,
+                            improved_when=analysis.improved_when)
 
     if kind == "histogram":
         bins = analysis.bins

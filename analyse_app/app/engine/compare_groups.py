@@ -23,6 +23,7 @@ from app.privacy.disclosure import DisclosurePolicy, safe_group_comparison
 
 from .base import EXACT, Partial, Result, _merge_by_source
 from . import describe
+from .ci import DEFAULT_CI_LEVEL, stamp, t_crit
 
 KIND = "compare_groups"
 
@@ -54,7 +55,8 @@ def merge(partials: Sequence[Partial]) -> Partial:
         "groups": merged, "n_sources": len(parts)})
 
 
-def _welch(a: dict, b: dict) -> dict[str, Any] | None:
+def _welch(a: dict, b: dict,
+           ci_level: float = DEFAULT_CI_LEVEL) -> dict[str, Any] | None:
     na, nb = a["n"], b["n"]
     if na < 2 or nb < 2:
         return None
@@ -77,6 +79,8 @@ def _welch(a: dict, b: dict) -> dict[str, Any] | None:
         from scipy import stats as _st
         crit = _st.t.ppf(0.975, dof)
         out["ci95"] = [diff - crit * se, diff + crit * se]
+        level = t_crit(ci_level, dof)
+        stamp(out, [diff - level * se, diff + level * se], ci_level)
         t = diff / se
         out["t"] = t
         out["dof"] = dof
@@ -84,7 +88,22 @@ def _welch(a: dict, b: dict) -> dict[str, Any] | None:
     return out
 
 
-def finalize(partial: Partial, policy: DisclosurePolicy) -> Result:
+def _group_ci(g: dict, ci_level: float) -> list[float] | None:
+    """CI of one group's mean, for a mean + CI plot."""
+    n = g.get("n")
+    if g.get("categorical") or not isinstance(n, int) or n < 2:
+        return None
+    mean = g["sum"] / n
+    var = max((g["sumsq"] - n * mean * mean) / (n - 1), 0.0)
+    se = math.sqrt(var / n)
+    if se <= 0:
+        return None
+    half = t_crit(ci_level, n - 1) * se
+    return [mean - half, mean + half]
+
+
+def finalize(partial: Partial, policy: DisclosurePolicy, *,
+             ci_level: float = DEFAULT_CI_LEVEL) -> Result:
     d = partial.data
     ns = {name: g["n"] for name, g in d["groups"].items()}
     gate = safe_group_comparison(ns, policy)
@@ -101,12 +120,17 @@ def finalize(partial: Partial, policy: DisclosurePolicy) -> Result:
     summary = {name: describe.finalize(
         Partial(kind=describe.KIND, data=g), policy).pooled
         for name, g in d["groups"].items()}
+    if not d["categorical"]:
+        for name, g in d["groups"].items():
+            if isinstance(summary.get(name), dict) \
+                    and not summary[name].get("suppressed"):
+                stamp(summary[name], _group_ci(g, ci_level), ci_level)
     pairs: dict[str, Any] = {}
     names = list(d["groups"])
     if not d["categorical"]:
         for i, a in enumerate(names):
             for b in names[i + 1:]:
-                res = _welch(d["groups"][a], d["groups"][b])
+                res = _welch(d["groups"][a], d["groups"][b], ci_level)
                 if res:
                     pairs[f"{a} vs {b}"] = res
         notes.append("Differences, their confidence intervals and the "
@@ -114,4 +138,4 @@ def finalize(partial: Partial, policy: DisclosurePolicy) -> Result:
     return Result(kind=KIND, exactness=EXACT, by_source=partial.by_source,
                   notes=notes,
                   pooled={"groups": summary, "comparisons": pairs,
-                          "suppressed": False})
+                          "ci_level": ci_level, "suppressed": False})

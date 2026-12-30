@@ -40,6 +40,18 @@ def canonical_dict(spec: AnalysisSpec) -> dict[str, Any]:
     for added in ("clinics", "period"):
         if out[added] is None:
             del out[added]
+    # Added 2026-12-30 (Phase 3). Left out at their defaults for the same
+    # reason: a spec that relies on the default and one that states it agree,
+    # and every hash stored before the fields existed still matches.
+    from .models import DEFAULT_CI_LEVEL, DEFAULT_SPEC_K_MIN
+    if out.get("k_min") == DEFAULT_SPEC_K_MIN:
+        del out["k_min"]
+    if out.get("ci_level") == DEFAULT_CI_LEVEL:
+        del out["ci_level"]
+    if out.get("filters") is None:
+        out.pop("filters", None)
+    elif out["filters"].get("sex"):
+        out["filters"]["sex"] = sorted(out["filters"]["sex"])
     if out.get("clinics"):
         out["clinics"] = sorted(set(out["clinics"]))
     return out

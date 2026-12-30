@@ -118,6 +118,107 @@
       "title": "Cohort",
       "type": "object"
     },
+    "CohortFilters": {
+      "additionalProperties": false,
+      "description": "Constrained, form-driven cohort filters, applied INSIDE each node.\n\nEvery filter can only narrow the cohort. A filter that leaves out\nbetween 1 and k-1 patients makes the node withhold its figure — the same\ndifference-attack guard as for clinics and period (app/node/selection.py).",
+      "properties": {
+        "age_max": {
+          "anyOf": [
+            {
+              "maximum": 120,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Age Max"
+        },
+        "age_min": {
+          "anyOf": [
+            {
+              "maximum": 120,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Age Min"
+        },
+        "consent": {
+          "anyOf": [
+            {
+              "enum": [
+                "quality_followup",
+                "research"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Consent"
+        },
+        "min_completeness": {
+          "anyOf": [
+            {
+              "maximum": 1.0,
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Completeness"
+        },
+        "reference_date": {
+          "anyOf": [
+            {
+              "pattern": "^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reference Date"
+        },
+        "sex": {
+          "anyOf": [
+            {
+              "items": {
+                "enum": [
+                  "female",
+                  "male",
+                  "other",
+                  "unknown"
+                ],
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sex"
+        }
+      },
+      "title": "CohortFilters",
+      "type": "object"
+    },
     "CompareGroups": {
       "additionalProperties": false,
       "properties": {
@@ -188,6 +289,32 @@
         "vars"
       ],
       "title": "Correlation",
+      "type": "object"
+    },
+    "Crosstab": {
+      "additionalProperties": false,
+      "description": "F6 — two categorical variables against each other (Phase 3).",
+      "properties": {
+        "col": {
+          "title": "Col",
+          "type": "string"
+        },
+        "row": {
+          "title": "Row",
+          "type": "string"
+        },
+        "type": {
+          "const": "crosstab",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "row",
+        "col"
+      ],
+      "title": "Crosstab",
       "type": "object"
     },
     "Describe": {
@@ -316,7 +443,8 @@
       "description": "How the same patient appearing in several CDRs is treated.",
       "enum": [
         "shared_guid",
-        "none"
+        "none",
+        "federation_sketch"
       ],
       "title": "Linkage",
       "type": "string"
@@ -396,6 +524,70 @@
         "range_days"
       ],
       "title": "OverTime",
+      "type": "object"
+    },
+    "PairedChange": {
+      "additionalProperties": false,
+      "description": "F10 — the same patients before and after (Phase 3).\n\n``before`` and ``after`` name two declared variables, typically the same\nmeasurement in two windows relative to the CarePlan start. The change is\ncomputed per patient AT THE NODE, so only n, ΣΔ and ΣΔ² cross the wire.\n``improved_when`` says which direction counts as better; without it the\nresult reports increases and decreases but no \"% improved\".",
+      "properties": {
+        "after": {
+          "title": "After",
+          "type": "string"
+        },
+        "before": {
+          "title": "Before",
+          "type": "string"
+        },
+        "improved_when": {
+          "anyOf": [
+            {
+              "enum": [
+                "lower",
+                "higher"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Improved When"
+        },
+        "type": {
+          "const": "paired_change",
+          "title": "Type",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "before",
+        "after"
+      ],
+      "title": "PairedChange",
+      "type": "object"
+    },
+    "Period": {
+      "additionalProperties": false,
+      "description": "Whole calendar months, both ends included. No days: a narrow window and\na second one a day wider would single out the patients measured that day.",
+      "properties": {
+        "from": {
+          "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+          "title": "From",
+          "type": "string"
+        },
+        "to": {
+          "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+          "title": "To",
+          "type": "string"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "title": "Period",
       "type": "object"
     },
     "Purpose": {
@@ -479,10 +671,12 @@
             "compare_groups": "#/$defs/CompareGroups",
             "completeness": "#/$defs/Completeness",
             "correlation": "#/$defs/Correlation",
+            "crosstab": "#/$defs/Crosstab",
             "describe": "#/$defs/Describe",
             "frequency": "#/$defs/Frequency",
             "histogram": "#/$defs/Histogram",
-            "over_time": "#/$defs/OverTime"
+            "over_time": "#/$defs/OverTime",
+            "paired_change": "#/$defs/PairedChange"
           },
           "propertyName": "type"
         },
@@ -507,6 +701,12 @@
           },
           {
             "$ref": "#/$defs/Completeness"
+          },
+          {
+            "$ref": "#/$defs/Crosstab"
+          },
+          {
+            "$ref": "#/$defs/PairedChange"
           }
         ]
       },
@@ -514,8 +714,40 @@
       "title": "Analyses",
       "type": "array"
     },
+    "ci_level": {
+      "default": 0.95,
+      "title": "Ci Level",
+      "type": "number"
+    },
+    "clinics": {
+      "anyOf": [
+        {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Clinics"
+    },
     "cohort": {
       "$ref": "#/$defs/Cohort"
+    },
+    "filters": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/CohortFilters"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "groups": {
       "items": {
@@ -535,9 +767,27 @@
       ],
       "default": null
     },
+    "k_min": {
+      "default": 5,
+      "maximum": 1000,
+      "minimum": 1,
+      "title": "K Min",
+      "type": "integer"
+    },
     "linkage": {
       "$ref": "#/$defs/Linkage",
       "default": "shared_guid"
+    },
+    "period": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Period"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "purpose": {
       "$ref": "#/$defs/Purpose"

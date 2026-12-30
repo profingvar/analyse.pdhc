@@ -64,11 +64,15 @@ class Result:
     #: Why a figure is approximate, or why something was withheld. Shown to
     #: the reader, so it is written in plain language, not as a code.
     notes: list[str] = field(default_factory=list)
+    #: Phase 3 — run parameters every result carries: the anonymity
+    #: threshold actually applied (`effective_k`), the confidence level
+    #: (`ci_level`) and the caption a chart shows. Filled by the coordinator.
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     def to_json(self) -> dict[str, Any]:
         return {"kind": self.kind, "pooled": self.pooled,
                 "by_source": self.by_source, "exactness": self.exactness,
-                "notes": list(self.notes)}
+                "notes": list(self.notes), "metadata": dict(self.metadata)}
 
 
 def _merge_by_source(partials: list[Partial]) -> dict[str, dict[str, Any]]:
