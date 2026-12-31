@@ -567,3 +567,8 @@ proxy.
 - The plan mentions PNG chart download; only SVG is offered.
 - Node policy changes on the server (node_cdr2, node_cdr3, cdrnorrland) are an
   operator step and are not part of this repository change.
+
+## Clinical Note Exclusion & Derived Coded Signals (T-0022, T-0023)
+
+- **Fail-closed free-text exclusion (T-0022):** `analyse_app/app/analyse/clinical_note.py` (`may_be_clinical_note`) drops any FHIR `Observation` carrying a Clinical Note marker (concept GUID `00000000-0000-4000-8000-00000000c101`, LOINC `34109-9`, or category `clinical-note`, case-insensitive) across all six patient-level and node surfaces: `observations_search.py`, `canonical.py`, `openehr.py`, `federation.py` (`concat_series`), `measure_counts.py`, and `node/reader.py` (`tests/test_clinical_note_guard_t0022.py`).
+- **Derived coded signals (T-0023):** Structured coded signals extracted inside `cdr1` (`00000000-0000-4000-8000-00000000c201`–`c206`, `valueBoolean` and `valueCodeableConcept`, zero free text) mirror to `cdr2` as ordinary pseudonymised observations and are automatically discoverable for `k`-anonymous federated analyses (F1–F13).
