@@ -14,6 +14,8 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+from app.analyse.clinical_note import may_be_clinical_note
+
 logger = logging.getLogger(__name__)
 
 ALL = "all"
@@ -92,6 +94,35 @@ class BadChoice(ValueError):
 
 
 @dataclass
+class Readings:
+    """How many readings the sources hold of one concept, safe to show (T-0040).
+
+    `n` adds up only the sources where at least K_LEVELS[0] patients have the
+    concept. `partial` says something is missing from it: a source with too few
+    patients, one whose numbers could not be read, or one that did not answer.
+    """
+    n: int = 0
+    partial: bool = False
+
+    def add(self, entry: dict[str, Any], source_k: Any) -> None:
+        """Count one source's catalogue entry, or withhold it. FAILS CLOSED:
+        a source reports "<5" for a small group, and anything else that is not
+        a plain number at or above the floor is treated the same way."""
+        n, patients = entry.get("observations"), entry.get("patients")
+        floor = max(K_LEVELS[0], source_k if type(source_k) is int else 0)
+        if type(n) is int and type(patients) is int and patients >= floor:
+            self.n += n
+        else:
+            self.partial = True
+
+    def text(self) -> str:
+        if not self.n:
+            return "antal visas inte"
+        number = f"{self.n:,}".replace(",", "\u00a0")
+        return f"{'minst ' if self.partial else ''}{number} mätningar"
+
+
+@dataclass
 class Choices:
     measures: dict[str, dict[str, Any]] = field(default_factory=dict)
     clinics: dict[str, str] = field(default_factory=dict)
@@ -102,6 +133,29 @@ class Choices:
     silent: list[str] = field(default_factory=list)
     #: Phase 4 — coded (unit-less) answers, {concept guid: {"name": ...}}.
     coded: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: T-0040 — {concept guid: Readings}. Empty when counts are not for this
+    #: person or not available; the form then shows the GUID alone.
+    readings: dict[str, Readings] = field(default_factory=dict)
+
+    def short_guid(self, guid: str) -> str:
+        """The first 8 characters, or all of it when another concept on offer
+        starts the same way (seeded GUIDs do)."""
+        alike = sum(g[:8] == guid[:8] for g in {*self.measures, *self.coded})
+        return guid if len(guid) <= 8 or alike > 1 else f"{guid[:8]}…"
+
+    def label(self, guid: str) -> str:
+        """What a list shows for a concept. Display only: `name` is what goes
+        into the question, its title and its hash, and must not change when
+        the number of readings does."""
+        m = self.measures.get(guid)
+        name = (f"{m['name']} ({m['unit']})" if m is not None
+                else self.coded[guid]["name"])
+        held = self.readings.get(guid)
+        return " · ".join([name, *([held.text()] if held else []),
+                           self.short_guid(guid)])
+
+    def _count_label(self, guid: str, m: dict[str, Any]) -> str:
+        return f"Antal mätningar av {m['name']} · {self.short_guid(guid)}"
 
     def categories(self) -> dict[str, dict[str, Any]]:
         """What a frequency or a cross-table can be about.
@@ -113,13 +167,14 @@ class Choices:
         """
         out: dict[str, dict[str, Any]] = {
             SEX_CATEGORY: {"name": "Kön", "from": "demographics.sex",
-                           "agg": None}}
+                           "agg": None, "label": "Kön"}}
         for guid, m in self.coded.items():
             out[f"coded:{guid}"] = {"name": m["name"], "from": guid,
-                                    "agg": "last"}
+                                    "agg": "last", "label": self.label(guid)}
         for guid, m in self.measures.items():
             out[f"count:{guid}"] = {"name": f"Antal mätningar av {m['name']}",
-                                    "from": guid, "agg": "count"}
+                                    "from": guid, "agg": "count",
+                                    "label": self._count_label(guid, m)}
         return out
 
     def binaries(self) -> dict[str, dict[str, Any]]:
@@ -131,7 +186,7 @@ class Choices:
         answer page then reports; nothing is recoded here.
         """
         return {f"coded:{guid}": {"name": m["name"], "from": guid,
-                                  "agg": "last"}
+                                  "agg": "last", "label": self.label(guid)}
                 for guid, m in self.coded.items()}
 
     def predictors(self) -> dict[str, dict[str, Any]]:
@@ -141,13 +196,15 @@ class Choices:
         out: dict[str, dict[str, Any]] = {}
         for guid, m in self.measures.items():
             out[f"measure:{guid}"] = {"name": m["name"], "from": guid,
-                                      "agg": None}
+                                      "agg": None, "label": self.label(guid)}
         out.update(self.binaries())
         for guid, m in self.measures.items():
             out[f"count:{guid}"] = {"name": f"Antal mätningar av {m['name']}",
-                                    "from": guid, "agg": "count"}
+                                    "from": guid, "agg": "count",
+                                    "label": self._count_label(guid, m)}
         out[BIRTH_YEAR] = {"name": "Födelseår",
-                           "from": "demographics.birth_year", "agg": None}
+                           "from": "demographics.birth_year", "agg": None,
+                           "label": "Födelseår"}
         return out
 
 
@@ -199,6 +256,8 @@ def load(config, sources: list[str], own: dict[str, str] | None) -> Choices:
 
     concepts: dict[str, dict[str, Any]] = {}
     coded: dict[str, str | None] = {}
+    readings: dict[str, Readings] = {}
+    notes: set[str] = set()
     held: set[str] = set()
     years: list[int] = []
     for body in answered.values():
@@ -207,6 +266,14 @@ def load(config, sources: list[str], own: dict[str, str] | None) -> Choices:
             guid = c.get("concept_guid")
             if c.get("binding") != "plan_concept" or not guid:
                 continue
+            # T-0022/T-0040: free text about a patient is never on offer, and
+            # one source's marker is enough to drop the concept everywhere.
+            if may_be_clinical_note(c):
+                notes.add(guid)
+                continue
+            # Before the unit check: cdr_6 stores no units, but its readings
+            # of a concept are readings all the same.
+            readings.setdefault(guid, Readings()).add(c, body.get("k_min"))
             # An average needs a number, and a number here has a unit. Coded
             # answers (yes/no, scales without a unit) are offered as
             # categories instead (Phase 4: frequency and cross-table).
@@ -222,6 +289,9 @@ def load(config, sources: list[str], own: dict[str, str] | None) -> Choices:
             seen = str(c.get("first_seen") or "")[:4]
             if seen.isdigit():
                 years.append(int(seen))
+    for guid in notes:
+        concepts.pop(guid, None)
+        coded.pop(guid, None)
     fill_displays(list(concepts.values()), config.get("PLAN_BASE_URL") or "")
 
     now = datetime.now(ZoneInfo("Europe/Stockholm"))
@@ -229,7 +299,7 @@ def load(config, sources: list[str], own: dict[str, str] | None) -> Choices:
                   silent=[s for s in sources if s not in answered],
                   periods=periods(min(years, default=now.year), now))
     named = [(e["display"] or f"Okänt mätvärde {guid[:8]}", guid, e)
-             for guid, e in concepts.items()]
+             for guid, e in concepts.items() if not may_be_clinical_note(e)]
     for name, guid, e in sorted(named, key=lambda x: (x[0].lower(), x[1])):
         out.measures[guid] = {
             "name": name,
@@ -238,6 +308,13 @@ def load(config, sources: list[str], own: dict[str, str] | None) -> Choices:
     for guid, name in coded.items():
         if guid not in concepts:
             out.coded[guid] = {"name": name or f"Okänt svar {guid[:8]}"}
+    # The sources count every clinic together. Someone limited to their own
+    # clinic could subtract it and be left with a small neighbour's readings,
+    # so they get no count (same reasoning as node/selection.py).
+    if own is None:
+        for guid in (*out.measures, *out.coded):
+            out.readings[guid] = Readings(
+                readings[guid].n, readings[guid].partial or bool(out.silent))
     wanted = dict(own) if own is not None else {c: "" for c in held}
     if any(not n for n in wanted.values()):
         names = clinic_names(config.get("SSO_BASE_URL") or "")

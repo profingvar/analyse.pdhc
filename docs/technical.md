@@ -328,6 +328,16 @@ clinic, period, measurement, level or filter value that was not on offer is
 refused with 400 (`app/analyse/choices.py::build`). State-changing requests are
 POSTs from same-site pages; the session cookie is `SameSite=Lax`.
 
+**Concept labels (T-0040).** `Choices.label` shows name, unit, readings and GUID.
+The label is display only; specs keep using `name`, so hashes do not change.
+Readings come from the `/api/v1/concept-inventory` answers the form already
+fetches, so they cost no extra request. Each source is floored on its own: its
+readings count only if it reports a whole number of patients at or above
+`max(5, its own k_min)`; `"<5"`, a missing or a malformed value withholds them.
+Patient counts are not added across sources. Callers limited to their own
+clinics get no counts, since the total minus their own clinic could expose a
+small neighbour. A concept any source marks as a Clinical Note is not offered.
+
 ### Form-to-spec builder
 
 `choices.build` maps the form to an `AnalysisSpec`. Every question is about

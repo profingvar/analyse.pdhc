@@ -60,6 +60,17 @@ Choose the measurement. The question is about **patients who have at least
 one value of it** in the chosen period. If a patient has several values, choose
 whether to use their average or their latest value.
 
+Each row reads **name (unit) · number of readings · GUID**, for example
+`bp_systolic (mmHg) · 3 400 mätningar · 64928bff…`. Use the GUID to tell apart
+concepts with similar names, and the number to see which one holds the data.
+The same GUIDs are shown in the other lists in part 3.
+
+- The number covers all clinics and all time, not your filters.
+- `minst` (at least) means that a source is not included: it did not answer, or
+  fewer than five of its patients have the value.
+- `antal visas inte` means that no source could show its number safely.
+- Care staff limited to their own clinics see the GUID but no number.
+
 ### 3. Only for some questions (Bara för vissa frågor)
 
 Fill in only the fields your question needs; the others are ignored.

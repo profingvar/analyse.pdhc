@@ -43,10 +43,13 @@
         <select id="measure" name="measure" required>
           <option value="">Välj …</option>
           {% for key, m in c.measures.items() %}
-            <option value="{{ key }}" {{ 'selected' if form.get('measure') == key }}>{{ m.name }} ({{ m.unit }})</option>
+            <option value="{{ key }}" {{ 'selected' if form.get('measure') == key }} title="{{ key }}">{{ c.label(key) }}</option>
           {% endfor %}
         </select>
-        <span class="muted">Frågan gäller patienter som har minst ett sådant värde.</span>
+        <span class="muted">Frågan gäller patienter som har minst ett sådant värde.
+          Sist i varje rad står början av begreppets GUID, som skiljer begrepp med liknande namn åt.
+          {% if c.readings %}Antalet gäller alla kliniker och hela tiden. Källor där färre än fem patienter
+          har värdet räknas inte med.{% endif %}</span>
       </div>
       <div class="field">
         <label for="agg">Om en patient har flera värden</label>
@@ -65,7 +68,7 @@
         <select id="measure2" name="measure2">
           <option value="">Inget</option>
           {% for key, m in c.measures.items() %}
-            <option value="{{ key }}" {{ 'selected' if form.get('measure2') == key }}>{{ m.name }} ({{ m.unit }})</option>
+            <option value="{{ key }}" {{ 'selected' if form.get('measure2') == key }} title="{{ key }}">{{ c.label(key) }}</option>
           {% endfor %}
         </select>
         <span class="muted">Samma mätvärde två gånger jämför varje patients första värde med det senaste.</span>
@@ -74,7 +77,7 @@
         <label for="category">Vad som räknas <span class="muted">(andelar; korstabellens rader)</span></label>
         <select id="category" name="category">
           {% for key, cat in categories.items() %}
-            <option value="{{ key }}" {{ 'selected' if form.get('category') == key }}>{{ cat.name }}</option>
+            <option value="{{ key }}" {{ 'selected' if form.get('category') == key }}{% if not cat.from.startswith("demographics.") %} title="{{ cat.from }}"{% endif %}>{{ cat.label }}</option>
           {% endfor %}
         </select>
       </div>
@@ -82,7 +85,7 @@
         <label for="category2">Korstabellens kolumner</label>
         <select id="category2" name="category2">
           {% for key, cat in categories.items() %}
-            <option value="{{ key }}" {{ 'selected' if form.get('category2', (categories|list)[1] if categories|length > 1 else '') == key }}>{{ cat.name }}</option>
+            <option value="{{ key }}" {{ 'selected' if form.get('category2', (categories|list)[1] if categories|length > 1 else '') == key }}{% if not cat.from.startswith("demographics.") %} title="{{ cat.from }}"{% endif %}>{{ cat.label }}</option>
           {% endfor %}
         </select>
       </div>
@@ -131,7 +134,7 @@
         <select id="compare_var" name="compare_var">
           <option value="">Ingen jämförelse: medelvärde per rad</option>
           {% for key, b in binaries.items() %}
-            <option value="{{ key }}" {{ 'selected' if form.get('compare_var') == key }}>{{ b.name }}</option>
+            <option value="{{ key }}" {{ 'selected' if form.get('compare_var') == key }} title="{{ b.from }}">{{ b.label }}</option>
           {% endfor %}
         </select>
         <span class="muted">Med en jämförelse visar varje rad skillnaden i medelvärde, ja minus nej.</span>
@@ -141,7 +144,7 @@
         <select id="km_event" name="km_event">
           <option value="">Välj …</option>
           {% for key, b in binaries.items() %}
-            <option value="{{ key }}" {{ 'selected' if form.get('km_event') == key }}>{{ b.name }}</option>
+            <option value="{{ key }}" {{ 'selected' if form.get('km_event') == key }} title="{{ b.from }}">{{ b.label }}</option>
           {% endfor %}
         </select>
         <span class="muted">1 = händelsen inträffade vid tiden, 0 = patienten följdes så länge utan händelsen.</span>
@@ -152,7 +155,7 @@
           <select id="km_group" name="km_group">
             <option value="">Ingen uppdelning</option>
             {% for key, cat in categories.items() %}
-              <option value="{{ key }}" {{ 'selected' if form.get('km_group') == key }}>{{ cat.name }}</option>
+              <option value="{{ key }}" {{ 'selected' if form.get('km_group') == key }}{% if not cat.from.startswith("demographics.") %} title="{{ cat.from }}"{% endif %}>{{ cat.label }}</option>
             {% endfor %}
           </select>
         </div>
@@ -180,7 +183,7 @@
         <select id="outcome_binary" name="outcome_binary">
           <option value="">Välj …</option>
           {% for key, b in binaries.items() %}
-            <option value="{{ key }}" {{ 'selected' if form.get('outcome_binary') == key }}>{{ b.name }}</option>
+            <option value="{{ key }}" {{ 'selected' if form.get('outcome_binary') == key }} title="{{ b.from }}">{{ b.label }}</option>
           {% endfor %}
         </select>
       </div>
@@ -188,7 +191,7 @@
         <span class="label">Förklarande variabler <span class="muted">(regression, 1–{{ max_predictors }})</span></span>
         <div class="choices" id="predictors">
           {% for key, p in predictors.items() %}
-            <label class="choice"><input type="checkbox" name="predictors" value="{{ key }}" {{ 'checked' if key in chosen_predictors }}> {{ p.name }}</label>
+            <label class="choice"{% if not p.from.startswith("demographics.") %} title="{{ p.from }}"{% endif %}><input type="checkbox" name="predictors" value="{{ key }}" {{ 'checked' if key in chosen_predictors }}> {{ p.label }}</label>
           {% endfor %}
         </div>
         <span class="muted">Mätvärden räknas som du valt ovan. Ja/nej-svar måste vara kodade 0/1.</span>

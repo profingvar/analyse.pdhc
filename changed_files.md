@@ -416,3 +416,11 @@
 - analyse_app/app/node/reader.py
 - analyse_app/tests/test_clinical_note_guard_t0022.py (new)
 - changed_files.md
+
+2027-01-02 T-0040 concept GUID and k-safe reading counts in the question form (NOT deployed):
+- analyse_app/app/analyse/choices.py
+- analyse_app/app/templates/analysis_question.html
+- analyse_app/tests/test_dropdown_guid_counts_t0040.py (new)
+- docs/user_manual.md
+- docs/technical.md
+- changed_files.md
