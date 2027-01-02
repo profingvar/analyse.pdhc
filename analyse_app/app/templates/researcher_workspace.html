@@ -33,14 +33,12 @@
   td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
   .dot { display:inline-block; width:.55rem; height:.55rem; border-radius:50%; margin-right:.4rem; }
   .dot.up { background:var(--ok); } .dot.down { background:var(--bad); }
-  .dot.off { background:#c3c8cf; }
-  tr.excluded td { color:var(--muted); }
-  .starters { display:grid; grid-template-columns:repeat(auto-fit,minmax(15rem,1fr)); gap:.6rem; }
-  .starter { text-align:left; background:#fff; color:var(--ink); border:1px solid var(--border);
-             border-radius:5px; padding:.55rem .7rem; cursor:pointer; }
-  .starter:hover { border-color:var(--primary); }
-  .starter b { display:block; font-size:.92rem; font-weight:600; margin-bottom:.15rem; }
-  .starter span { font-size:.8rem; color:var(--muted); }
+  .demo { display:flex; flex-wrap:wrap; align-items:center; gap:.6rem 1.6rem; margin:.3rem 0 .6rem; }
+  .demo label { font-size:.9rem; display:flex; align-items:center; gap:.4rem; }
+  .demo input[type=number] { font:inherit; width:5.5rem; padding:.3rem .4rem;
+                             border:1px solid var(--border); border-radius:4px; }
+  .demo .sexes { display:flex; align-items:center; gap:.4rem 1rem; font-size:.9rem; }
+  .demo .sexes label { font-size:inherit; }
   details > summary { cursor:pointer; font-size:.9rem; color:var(--primary); }
   .note { font-size:.82rem; color:var(--muted); border-left:3px solid var(--border);
           padding-left:.6rem; margin:.6rem 0 0; }
@@ -71,9 +69,7 @@
   <div class="card">
     <h2>Available data</h2>
     <p class="status">Live counts per source. A cohort resolves <em>across</em>
-      these, so this is what any predicate below is matching against. Sources
-      the platform has but this workspace does not federate are listed too,
-      greyed, with the reason — so an absence is never silent.</p>
+      these, so this is what any predicate below is matching against.</p>
     <table id="inv">
       <thead><tr>
         <th>Source</th><th class="num">Patients</th>
@@ -84,12 +80,22 @@
     <p id="inv-note" class="status"></p>
   </div>
 
-  <!-- Starting points, so the first interaction is not a blank JSON box. -->
+  <!-- Everything is included until the reader narrows it. -->
   <div class="card">
-    <h2>Start from a question</h2>
-    <p class="status">Each one fills the editor below with a valid predicate.
-      Edit it from there — nothing is run until you choose.</p>
-    <div class="starters" id="starters"></div>
+    <h2>Demographics</h2>
+    <p class="status">All ages and genders are included by default. A change
+      here updates the cohort predicate below.</p>
+    <div class="demo" id="demo">
+      <label for="age-min">Lower age
+        <input type="number" id="age-min" min="0" max="120" placeholder="All" autocomplete="off"></label>
+      <label for="age-max">Upper age
+        <input type="number" id="age-max" min="0" max="120" placeholder="All" autocomplete="off"></label>
+      <div class="sexes" role="group" aria-labelledby="sex-label">
+        <span id="sex-label">Gender</span>
+        <label><input type="checkbox" id="sex-male" value="male" autocomplete="off" checked> Male</label>
+        <label><input type="checkbox" id="sex-female" value="female" autocomplete="off" checked> Female</label>
+      </div>
+    </div>
   </div>
 
   <div class="card">
@@ -107,9 +113,9 @@
       <code>medications</code>, <code>type_canonical</code>. An empty
       <code>cdr_ids</code> means every source.</p>
     <label for="filter">Cohort predicate (JSON)</label>
-    <textarea id="filter">{
+    <textarea id="filter" autocomplete="off">{
   "cdr_ids": [],
-  "demographics": { "age_min": 40, "age_max": 70 },
+  "demographics": {},
   "conditions": []
 }</textarea>
     <div class="slider">
@@ -173,14 +179,8 @@
 // Thin shell: every action calls the /api JSON endpoints, which authenticate
 // via the session cookie set by the SSO callback.
 const $ = (id) => document.getElementById(id);
-const DEFAULT_FILTER = {
-  cdr_ids: [], demographics: { age_min: 40, age_max: 70 }, conditions: []
-};
-
-// Starters come from the SERVER (views.COHORT_STARTERS), not from a literal
-// here, so the tests can import them and prove each one is a predicate the
-// resolver accepts. A starting point that cannot run is worse than none.
-const STARTERS = {{ starters | tojson }};
+// All material: no source, age, gender or condition restriction.
+const DEFAULT_FILTER = { cdr_ids: [], demographics: {}, conditions: [] };
 
 async function jfetch(url, opts) {
   const r = await fetch(url, Object.assign({ credentials: "same-origin" }, opts || {}));
@@ -220,18 +220,6 @@ async function loadInventory() {
       + `<td class="num"><b>${fmt(t.fhir_resources)}</b></td>`;
     tb.appendChild(tr);
   }
-  // Sources the platform has but this coordinator does not federate. Shown,
-  // greyed, with the reason — because the first version of this table simply
-  // omitted them, and a reader could not tell "that CDR does not exist" from
-  // "that CDR is deliberately out of scope".
-  for (const x of b.excluded || []) {
-    const tr = document.createElement("tr");
-    tr.className = "excluded";
-    tr.innerHTML = `<td><span class="dot off"></span>${x.cdr_id}</td>`
-      + `<td colspan="3" class="status">not federated — ${x.reason}</td>`;
-    tb.appendChild(tr);
-  }
-
   // Say it plainly when a source is missing: a cohort resolved now would be
   // smaller than the data warrants, and nothing else on the page would show it.
   $("inv-note").textContent = b.mode === "complete"
@@ -262,10 +250,76 @@ function chosenCdrs() {
   return on.length === boxes.length ? [] : on;
 }
 
-function buildFilter() {
+// The editor's predicate, or null (with the reason in #status).
+function readFilter() {
   let filter;
   try { filter = JSON.parse($("filter").value); }
   catch (e) { $("status").textContent = "invalid JSON: " + e.message; return null; }
+  if (!filter || typeof filter !== "object" || Array.isArray(filter)) {
+    $("status").textContent = "the predicate must be a JSON object"; return null;
+  }
+  return filter;
+}
+
+// Why the Demographics controls cannot be run as they stand, or "".
+function demographicsProblem() {
+  for (const [id, name] of [["age-min", "Lower age"], ["age-max", "Upper age"]]) {
+    const el = $(id), v = el.value, n = Number(v);
+    if (el.validity.badInput || (v !== "" && !(Number.isInteger(n) && n >= 0 && n <= 120))) {
+      return name + " must be a whole number from 0 to 120, or blank for all";
+    }
+  }
+  const lo = $("age-min").value, hi = $("age-max").value;
+  if (lo !== "" && hi !== "" && Number(lo) > Number(hi)) {
+    return "Lower age must not exceed Upper age";
+  }
+  if (!$("sex-male").checked && !$("sex-female").checked) {
+    return "choose at least one gender (Male or Female)";
+  }
+  return "";
+}
+
+// Controls -> editor. Blank age = no limit; both genders = no `sex` key. The
+// API takes `sex` as ONE string, never a list. Other keys are left alone.
+function demographicsToFilter() {
+  const problem = demographicsProblem();
+  if (problem) { $("status").textContent = problem; return; }
+  const filter = readFilter();
+  if (!filter) return;
+  const demo = Object.assign({}, filter.demographics);
+  for (const [id, key] of [["age-min", "age_min"], ["age-max", "age_max"]]) {
+    if ($(id).value === "") delete demo[key]; else demo[key] = Number($(id).value);
+  }
+  const male = $("sex-male"), female = $("sex-female");
+  male.indeterminate = female.indeterminate = false;
+  if (male.checked && female.checked) delete demo.sex;
+  else demo.sex = male.checked ? male.value : female.value;
+  filter.demographics = demo;
+  $("filter").value = JSON.stringify(filter, null, 2);
+  $("status").textContent = "";
+}
+
+// Editor -> controls, so a hand-edited predicate and the controls never
+// disagree. A `sex` the checkboxes cannot express shows as indeterminate.
+function filterToDemographics() {
+  let filter;
+  try { filter = JSON.parse($("filter").value); } catch (e) { return; }  // mid-edit
+  const demo = (filter && filter.demographics) || {};
+  $("age-min").value = demo.age_min ?? "";
+  $("age-max").value = demo.age_max ?? "";
+  const male = $("sex-male"), female = $("sex-female");
+  male.checked = demo.sex !== female.value;
+  female.checked = demo.sex !== male.value;
+  male.indeterminate = female.indeterminate =
+    !!demo.sex && demo.sex !== male.value && demo.sex !== female.value;
+  $("status").textContent = demographicsProblem();
+}
+
+function buildFilter() {
+  const problem = demographicsProblem();
+  if (problem) { $("status").textContent = problem; return null; }
+  const filter = readFilter();
+  if (!filter) return null;
   const boxes = $("srcs").querySelectorAll("input[type=checkbox]");
   if (boxes.length && ![...boxes].some(b => b.checked)) {
     $("status").textContent = "choose at least one source"; return null;
@@ -347,23 +401,6 @@ async function preview() {
   renderPreview();
 }
 
-function renderStarters() {
-  const wrap = $("starters");
-  wrap.innerHTML = "";
-  for (const s of STARTERS) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "starter";
-    b.innerHTML = `<b>${s.q}</b><span>${s.why}</span>`;
-    b.addEventListener("click", () => {
-      $("filter").value = JSON.stringify(s.filter, null, 2);
-      $("status").textContent = "predicate loaded — review it, then define";
-      $("filter").scrollIntoView({ behavior: "smooth", block: "center" });
-    });
-    wrap.appendChild(b);
-  }
-}
-
 async function define() {
   const filter = buildFilter();
   if (!filter) return;
@@ -406,9 +443,17 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   $("reset").addEventListener("click", () => {
     $("filter").value = JSON.stringify(DEFAULT_FILTER, null, 2);
+    filterToDemographics();
+    $("srcs").querySelectorAll("input[type=checkbox]").forEach(b => { b.checked = true; });
+    $("minm").value = "0";
+    $("minm-out").textContent = minLabel(0);
+    renderPreview();
     $("status").textContent = "";
   });
-  renderStarters();
+  for (const id of ["age-min", "age-max", "sex-male", "sex-female"]) {
+    $(id).addEventListener("input", demographicsToFilter);
+  }
+  $("filter").addEventListener("input", filterToDemographics);
   loadInventory();
   loadCohorts();
 });

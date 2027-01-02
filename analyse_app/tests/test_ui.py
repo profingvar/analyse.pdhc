@@ -276,13 +276,6 @@ def test_landing_leads_with_what_data_exists():
     assert html.index("Available data") < html.index("Cohort predicate")
 
 
-def test_landing_offers_question_shaped_starting_points():
-    html = _landing(make_app().test_client())
-    assert "Start from a question" in html
-    for q in ("Everyone, every source", "Working-age adults", "Older adults"):
-        assert q in html
-
-
 def test_every_starter_is_a_predicate_the_resolver_accepts():
     """Offering a starting point that cannot run is worse than offering none.
 
@@ -309,15 +302,6 @@ def test_every_starter_is_a_predicate_the_resolver_accepts():
             f"{set(f['demographics']) - demo}")
         # The real contract: it has to survive the parser the route uses.
         CohortFilter.from_dict(f)
-
-
-def test_the_rendered_page_actually_carries_the_starters():
-    """Guards the wiring, not just the data — a correct list that never
-    reaches the template would pass the test above and ship a blank page."""
-    from app.routes.views import COHORT_STARTERS
-    html = _landing(make_app().test_client())
-    for s in COHORT_STARTERS:
-        assert s["q"] in html
 
 
 def test_landing_does_not_promise_analyses_the_spec_cannot_request():

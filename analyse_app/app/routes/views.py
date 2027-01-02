@@ -22,7 +22,9 @@ from app.services.role_guards import may_analyse_all, own_clinics
 bp = Blueprint("views", __name__)
 
 
-#: Starting points for the researcher landing (#688).
+#: Starting points for the researcher landing (#688). No longer rendered: the
+#: Demographics card replaced the starter box (T-0042). Kept as checked example
+#: predicates.
 #:
 #: Deliberately phrased as QUESTIONS, and deliberately defined HERE rather than
 #: as a JavaScript literal in the template: every one of them must be a
@@ -59,13 +61,11 @@ def landing():
     # Care staff cannot use anything on it, so they start at the question form.
     if not may_analyse_all() and own_clinics():
         return redirect(url_for("analysis.question"))
-    return render_template("researcher_workspace.html",
-                           starters=COHORT_STARTERS)
+    return render_template("researcher_workspace.html")
 
 
 @bp.get("/researcher")
 @audit_read
 def researcher_workspace():
     # Kept as a stable alias so existing bookmarks and links still resolve.
-    return render_template("researcher_workspace.html",
-                           starters=COHORT_STARTERS)
+    return render_template("researcher_workspace.html")

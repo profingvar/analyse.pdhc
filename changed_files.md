@@ -424,3 +424,11 @@
 - docs/user_manual.md
 - docs/technical.md
 - changed_files.md
+
+2027-01-02 T-0042 researcher workspace: Demographics card, all material by default (NOT deployed):
+- analyse_app/app/templates/researcher_workspace.html
+- analyse_app/app/routes/views.py
+- analyse_app/tests/test_researcher_workspace_ux_t0042.py (new)
+- analyse_app/tests/test_ui.py
+- docs/user_manual.md
+- changed_files.md

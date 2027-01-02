@@ -331,6 +331,20 @@ error message says what is wrong. The fields are described in
 `docs/analyse/phase3-engine.md` and `docs/analyse/analysis-spec-v1.schema.json`.
 Results show the same cards, stamps and export panel as the question form.
 
+## Researcher workspace (cohorts)
+
+The researcher workspace (`/researcher`) starts with all material: every
+source, every age and every gender. Narrow it in the **Demographics** card:
+
+- **Lower age** and **Upper age** are inclusive. Leave one blank for no limit.
+- **Gender**: Male and Female are both ticked by default, which applies no
+  gender filter at all, so patients with another or no recorded gender are
+  also included. Untick one to keep only the other. At least one must be
+  ticked.
+
+The controls and the JSON predicate follow each other. **Reset** returns to
+all material.
+
 ## Researcher cohort engine (JSON API)
 
 Researchers can also define a persisted **cohort** by a JSON filter and read
