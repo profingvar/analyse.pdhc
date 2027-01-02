@@ -122,10 +122,17 @@ def finalize(partial: Partial, policy: DisclosurePolicy, *,
              ci_level: float = DEFAULT_CI_LEVEL) -> Result:
     d = partial.data
     ns = {name: g["n"] for name, g in d["groups"].items()}
-    gate = safe_group_comparison(ns, policy,
-                                 disjoint=bool(d.get("by_answer")))
     notes = ["Groups are described and compared. A difference between them "
              "does not show that one thing caused the other."]
+
+    if len(ns) < 2:
+        notes.append("This comparison is not shown: fewer than two answer "
+                     "groups have patients across the participating sources.")
+        return Result(kind=KIND, pooled={"suppressed": True}, notes=notes,
+                      by_source=partial.by_source, exactness=EXACT)
+
+    gate = safe_group_comparison(ns, policy,
+                                 disjoint=bool(d.get("by_answer")))
 
     if gate["suppressed"]:
         notes.append("This comparison is not shown: at least one group has "

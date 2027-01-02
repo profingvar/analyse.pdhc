@@ -110,11 +110,34 @@ def test_labels_are_the_cross_tables():
     assert set(_node(answers).data["groups"]) == set(table)
 
 
-@pytest.mark.parametrize("answers", [[1, 1, 1], [1, None], [None, None], []])
-def test_fewer_than_two_answers_is_explained_without_a_number(answers):
-    with pytest.raises(DispatchError, match="at least two different") as e:
+@pytest.mark.parametrize("answers", [[None, None], [], ["", "   "]])
+def test_no_answers_is_explained_without_a_number(answers):
+    with pytest.raises(DispatchError, match="no answers") as e:
         _node(answers)
     assert not re.search(r"\d", str(e.value))
+
+
+@pytest.mark.parametrize("answers, expected_n", [([1, 1, 1], 3), ([1, None], 1)])
+def test_single_answer_node_contributes_to_federated_pool(answers, expected_n):
+    part = _node(answers)
+    assert {k: g["n"] for k, g in part.data["groups"].items()} == {"1": expected_n}
+    # A pooled result with only one group overall is suppressed at finalization.
+    res = cg.finalize(part, DisclosurePolicy(k_min=5))
+    assert res.pooled["suppressed"] is True
+
+
+def test_two_single_answer_nodes_pool_into_valid_comparison():
+    p1 = cg.local({"a": [120, 122, 124, 126, 128]},
+                  source="cdr2", k_min=5, by_answer=True)
+    p2 = cg.local({"b": [140, 142, 144, 146, 148]},
+                  source="cdr3", k_min=5, by_answer=True)
+    merged = cg.merge([p1, p2])
+    res = cg.finalize(merged, DisclosurePolicy(k_min=5))
+    assert res.pooled["suppressed"] is False
+    assert set(res.pooled["groups"]) == {"a", "b"}
+    assert res.pooled["groups"]["a"]["mean"] == pytest.approx(124.0)
+    assert res.pooled["groups"]["b"]["mean"] == pytest.approx(144.0)
+    assert "a vs b" in res.pooled["comparisons"]
 
 
 # ── disclosure ────────────────────────────────────────────────────────

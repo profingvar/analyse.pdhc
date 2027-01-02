@@ -532,13 +532,14 @@ def _dispatch(module, analysis, frame, rows, spec, policy: NodePolicy,
 
     if kind == "compare_groups" and analysis.group_by is not None:
         groups = _answer_groups(frame, analysis.group_by, analysis.vars[0])
-        if len(groups) < 2:
-            # Without the number: that only one answer occurs here is derived
-            # from the data, unlike a count of groups the analyst declared.
+        if not groups:
+            # Without any count: a single-answer source still returns its
+            # partial so federated pooling across sources stays unbiased;
+            # compare_groups.finalize suppresses the comparison if fewer than
+            # two groups exist after pooling (or per-source in _safe_by_source).
             raise DispatchError(
-                "'compare_groups' needs at least two different answers to "
-                "the grouping question at this source, so it is not in the "
-                "comparison.")
+                "'compare_groups' has no answers to the grouping question at "
+                "this source, so it is not in the comparison.")
         return module.local(groups, source=policy.node_id,
                             k_min=disclosure.k_min, by_answer=True)
 

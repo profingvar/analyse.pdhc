@@ -67,7 +67,8 @@ def _satisfies(row: dict, crit: ObservationCriterion) -> bool:
     if row.get("concept") != crit.observation:
         return False
     if crit.op is Op.ne and crit.value == ANY_ANSWER:
-        return row.get("value") not in (None, "")
+        v = row.get("value")
+        return v is not None and (not isinstance(v, str) or bool(v.strip()))
     val = _numeric(row.get("value"))
     if val is None:
         # A non-numeric value for a numeric predicate is not a match. It is
