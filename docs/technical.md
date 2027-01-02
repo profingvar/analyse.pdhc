@@ -99,8 +99,16 @@ Phase 3 fields (all optional):
 | `linkage: federation_sketch` | | Nodes attach a HyperLogLog sketch; the result carries `deduplication` |
 
 Analyses: `describe`, `histogram`, `frequency`, `completeness`, `correlation`,
-`crosstab` (`row`, `col`), `compare_groups`, `over_time`, `paired_change`
-(`before`, `after`, optional `improved_when: lower|higher`).
+`crosstab` (`row`, `col`), `compare_groups` (`vars`, optional `group_by`),
+`over_time`, `paired_change` (`before`, `after`, optional
+`improved_when: lower|higher`).
+
+`compare_groups` takes its groups from the spec's `groups` (at least two) or,
+with `group_by`, from the answers to a declared variable: one group per
+distinct answer, labelled as in `crosstab`. Giving both is refused. `group_by`
+is left out of the serialised spec when unset, so older hashes still match and
+an older node still accepts an age split. A node older than T-0044 refuses a
+spec with `group_by`, so the nodes and the coordinator are deployed together.
 
 Phase 5a analyses (engine only; the `/analysis` form does not offer them
 yet — see `docs/analyse/phase5-engine.md`):
@@ -134,6 +142,15 @@ provenance carries `effective_k` and `ci_level`.
 - Per-source figures follow the same rules as the pooled one; if any source
   has something to hide, no source's figure is shown, since the hidden one
   would be the pooled figure minus the others.
+- A group comparison is withheld whole when any group is below k. The
+  exception is `compare_groups` with `group_by` and three or more answers,
+  whose groups are disjoint by construction: groups below k are withheld, then
+  the next-smallest, until at least two are withheld and they hold at least k
+  patients together. If fewer than two groups are left, the whole comparison
+  is withheld (`privacy/disclosure.py::safe_group_comparison`). The result
+  says `groups_withheld: true`, never which or how many, and no per-source
+  figures are then shown. Declared `groups` may overlap and keep the strict
+  rule.
 - Small sources may be pooled when together they reach k; when they do not,
   they are left out of that analysis with a note.
 

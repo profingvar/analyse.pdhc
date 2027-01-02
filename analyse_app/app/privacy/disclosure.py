@@ -265,13 +265,33 @@ def safe_correlation(n: int, r: float | None,
 
 
 def safe_group_comparison(group_ns: Mapping[str, int],
-                          policy: DisclosurePolicy) -> dict[str, Any]:
-    """A comparison is released only when EVERY group meets the threshold.
+                          policy: DisclosurePolicy, *,
+                          disjoint: bool = False) -> dict[str, Any]:
+    """Which groups of a comparison may be released.
 
-    Releasing the groups that pass would disclose the one that did not, by
-    difference from a published total.
+    By default a comparison is released only when EVERY group meets the
+    threshold: releasing the groups that pass would disclose the one that did
+    not, by difference from a published total.
+
+    ``disjoint`` says no patient is in two groups (T-0044: one group per
+    answer). With three or more such groups, one rare answer need not hide the
+    rest. The small groups are withheld, and then the next-smallest ones until
+    at least two are withheld AND they hold at least ``k_min`` patients
+    together: what subtraction gives back is then never a single group and
+    never a handful of patients. Fewer than two groups left means no
+    comparison. Declared groups may overlap, which that reasoning does not
+    cover, so they keep the strict rule.
     """
     small = sorted(g for g, n in group_ns.items() if n < policy.k_min)
+    if small and disjoint and len(group_ns) >= 3:
+        by_size = sorted(group_ns, key=lambda g: (group_ns[g], g))
+        cut = len(small)
+        while cut < len(by_size) and (
+                cut < 2
+                or sum(group_ns[g] for g in by_size[:cut]) < policy.k_min):
+            cut += 1
+        if len(by_size) - cut >= 2:
+            return {"suppressed": False, "withheld": set(by_size[:cut])}
     if small:
         return {"suppressed": True,
                 "reason": "a group is below the minimum cell size",

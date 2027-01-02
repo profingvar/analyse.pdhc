@@ -530,6 +530,18 @@ def _dispatch(module, analysis, frame, rows, spec, policy: NodePolicy,
         names = [v.name for v in spec.variables]
         return module.local(frame, names, source=policy.node_id)
 
+    if kind == "compare_groups" and analysis.group_by is not None:
+        groups = _answer_groups(frame, analysis.group_by, analysis.vars[0])
+        if len(groups) < 2:
+            # Without the number: that only one answer occurs here is derived
+            # from the data, unlike a count of groups the analyst declared.
+            raise DispatchError(
+                "'compare_groups' needs at least two different answers to "
+                "the grouping question at this source, so it is not in the "
+                "comparison.")
+        return module.local(groups, source=policy.node_id,
+                            k_min=disclosure.k_min, by_answer=True)
+
     if kind == "compare_groups":
         groups = _group_values(frame, spec, analysis.vars[0])
         if len(groups) < 2:
@@ -570,6 +582,23 @@ _GROUP_OPS = {
     "lte": lambda a, b: a <= b, "lt": lambda a, b: a < b,
     "eq": lambda a, b: a == b, "ne": lambda a, b: a != b,
 }
+
+
+def _answer_groups(frame, group_by: str, var_name: str) -> dict[str, list]:
+    """One group per answer to ``group_by`` (T-0044).
+
+    The frame holds one answer per patient, so the groups are disjoint. Labels
+    are the cross-table's, so 1 and 1.0 from two sources are one group. A
+    patient without an answer is in no group.
+    """
+    from app.engine.crosstab import _label
+    out: dict[str, list] = {}
+    for rec in frame:
+        label = _label(rec.get(group_by))
+        if label is None or not label.strip():
+            continue
+        out.setdefault(label, []).append(rec.get(var_name))
+    return out
 
 
 def _group_values(frame, spec, var_name):

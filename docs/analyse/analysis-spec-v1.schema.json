@@ -221,7 +221,20 @@
     },
     "CompareGroups": {
       "additionalProperties": false,
+      "description": "F7 — a measurement compared between groups of patients.\n\nThe groups are either the spec's declared ``groups`` (an age split) or,\nwith ``group_by`` (T-0044), one group per answer to a declared\ncategorical variable. Never both: a spec with ``group_by`` declares no\n``groups``. A patient without an answer is in no group.",
       "properties": {
+        "group_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Group By"
+        },
         "type": {
           "const": "compare_groups",
           "title": "Type",

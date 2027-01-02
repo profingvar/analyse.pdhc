@@ -40,7 +40,7 @@ ANALYSES: dict[str, tuple[str, str]] = {
     "completeness": ("Täckning: hur många som har värden", "F4"),
     "correlation": ("Samband mellan två mätvärden, med regressionslinje", "F5"),
     "crosstab": ("Korstabell: två svar mot varandra", "F6"),
-    "compare_groups": ("Jämför åldersgrupper", "F7"),
+    "compare_groups": ("Jämför grupper", "F7"),
     "over_time": ("Förlopp över tid", "F9"),
     "paired_change": ("Förändring hos samma patienter: före och efter", "F10"),
     # Phase 5b.
@@ -67,6 +67,22 @@ def road_of(form) -> str:
     if analysis == "multivariable":
         return "choice" if form.get("family") == "binomial" else "continuous"
     return "choice" if analysis in ROADS["choice"] else "continuous"
+
+
+#: T-0044 — F7: what puts a patient in a group.
+COMPARE_BY = {"category": "Svar på envals-/flervalsfråga eller kön",
+              "age": "Åldersgräns"}
+
+
+def compare_by(form) -> str:
+    """How a submitted (or empty) form groups the patients in F7. A form from
+    before the choice existed sends only an age limit, and still means it."""
+    sent = form.get("compare_by")
+    if sent:
+        return sent
+    if form.get("compare_category"):
+        return "category"
+    return "age" if form.get("analysis") == "compare_groups" else "category"
 
 
 #: F8 — what one row of the forest plot is.
@@ -565,6 +581,17 @@ def build(form, choices: Choices, sources: list[str]) -> tuple[dict, dict]:
             analyses = [{"type": "crosstab", "row": names[0],
                          "col": names[1]}]
             about = f"{names[0]} mot {names[1]}"
+    elif (analysis == "compare_groups"
+          and _one_of(compare_by(form), COMPARE_BY,
+                      "Välj hur patienterna ska delas in.") == "category"):
+        c = choices.categories().get(form.get("compare_category") or "")
+        if c is None:
+            raise BadChoice("Välj vilket svar som delar in patienterna i "
+                            "listan.")
+        split_on = _var(variables, c["name"], c["from"], c["agg"])
+        analyses = [{"type": "compare_groups", "vars": [name],
+                     "group_by": split_on}]
+        about = f"{name}, uppdelat på {split_on}"
     elif analysis == "compare_groups":
         try:
             split = int(form.get("split_age") or 65)

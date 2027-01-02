@@ -63,19 +63,46 @@ def describe_sentence(var: str, pooled: dict[str, Any],
 
 
 def comparison_sentence(a: str, b: str, comp: dict[str, Any],
-                        lang: str = DEFAULT_LANG) -> str:
-    """Effect size first, uncertainty second, p-value last if at all."""
+                        lang: str = DEFAULT_LANG, *,
+                        disclaimer: bool = True) -> str:
+    """Effect size first, uncertainty second, p-value last if at all.
+    Without the disclaimer when several are read together: it is said once."""
     diff = comp.get("difference")
     ci, pct = _level(comp)
     if lang == "sv":
         return (f"I gruppen {b} var värdet i genomsnitt {_fmt(abs(diff))} "
                 f"{'högre' if (diff or 0) >= 0 else 'lägre'} än i {a} "
-                f"({pct} % konfidensintervall {_fmt(ci[0])}–{_fmt(ci[1])}). "
-                f"Det beskriver skillnaden mellan grupperna, inte en orsak.")
+                f"({pct} % konfidensintervall {_fmt(ci[0])}–{_fmt(ci[1])})."
+                + (" Det beskriver skillnaden mellan grupperna, inte en "
+                   "orsak." if disclaimer else ""))
     return (f"In group {b} the value averaged {_fmt(abs(diff))} "
             f"{'higher' if (diff or 0) >= 0 else 'lower'} than in {a} "
-            f"({pct}% confidence interval {_fmt(ci[0])}–{_fmt(ci[1])}). "
-            f"This describes the difference between the groups, not a cause.")
+            f"({pct}% confidence interval {_fmt(ci[0])}–{_fmt(ci[1])})."
+            + (" This describes the difference between the groups, not a "
+               "cause." if disclaimer else ""))
+
+
+def many_comparisons_sentence(lang: str = DEFAULT_LANG) -> str:
+    """Said once when three or more groups are compared pair by pair."""
+    if lang == "sv":
+        return ("Det beskriver skillnader mellan grupperna, inte en orsak. "
+                "Ju fler par som jämförs, desto lättare visar något av dem "
+                "en skillnad av en slump; intervallen är inte justerade för "
+                "det.")
+    return ("This describes differences between the groups, not a cause. The "
+            "more pairs are compared, the more easily one of them differs by "
+            "chance; the intervals are not adjusted for that.")
+
+
+def withheld_groups_sentence(lang: str = DEFAULT_LANG) -> str:
+    """Neither how many groups nor which: that would say what is rare."""
+    if lang == "sv":
+        return ("Vissa svarsgrupper visas inte, för att skydda små grupper. "
+                "Ibland döljs även en större grupp, så att de små inte ska "
+                "gå att räkna ut.")
+    return ("Some answer groups are not shown, to protect small groups. "
+            "Sometimes a larger group is withheld as well, so that the small "
+            "ones cannot be worked out.")
 
 
 def correlation_sentence(a: str, b: str, stats: dict[str, Any],

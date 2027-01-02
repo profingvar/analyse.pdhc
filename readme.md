@@ -32,7 +32,7 @@ From the plain-language question form at `/analysis`:
 | F4 | Completeness: who has values | `completeness` |
 | F5 | Association of two measurements, with regression line and confidence band | `correlation` (exact federated OLS) |
 | F6 | Cross-table of two answers, with chi-square and Cramér's V | `crosstab` |
-| F7 | Compare age groups | `compare_groups` |
+| F7 | Compare groups: a measurement by answer, sex or age limit | `compare_groups` |
 | F9 | Course over time | `over_time` |
 | F10 | Before-and-after change in the same patients | `paired_change` |
 | F8 | Forest plot: one estimate per source or clinic, pooled by fixed-effect and random-effects (DerSimonian–Laird) meta-analysis, with heterogeneity (Q, I², τ²) | `forest` |

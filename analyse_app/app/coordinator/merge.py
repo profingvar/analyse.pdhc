@@ -93,12 +93,14 @@ def _drop_exposed(parts: list[Partial], patients: dict[str, Any],
             [p.source for p in small if p.source])
 
 
-def _holds_suppressed(value: Any) -> bool:
+def holds_suppressed(value: Any) -> bool:
+    """Was anything withheld here: a figure, a count or a whole group?"""
     if isinstance(value, dict):
-        return value.get("suppressed") is True or any(
-            _holds_suppressed(v) for v in value.values())
+        return (value.get("suppressed") is True
+                or value.get("groups_withheld") is True
+                or any(holds_suppressed(v) for v in value.values()))
     if isinstance(value, (list, tuple)):
-        return any(_holds_suppressed(v) for v in value)
+        return any(holds_suppressed(v) for v in value)
     return value == SUPPRESSED
 
 
@@ -120,7 +122,7 @@ def _safe_by_source(module, parts: list[Partial],
         figures = {p.source: _finalize(module, module.merge([p]), policy,
                                        ci_level).pooled
                    for p in parts if p.source is not None}
-    if any(_holds_suppressed(f) for f in figures.values()):
+    if any(holds_suppressed(f) for f in figures.values()):
         return {src: {"suppressed": True} for src in figures}
     return figures
 
@@ -129,6 +131,8 @@ def _vars_of(a) -> list[str]:
     """The declared variables one analysis reads, in a stable order."""
     named = list(getattr(a, "vars", None) or [])
     if named:
+        if a.type == "compare_groups" and a.group_by:
+            named.append(a.group_by)
         return named
     out = []
     for attr in ("var", "variable", "compare_var", "time", "event",

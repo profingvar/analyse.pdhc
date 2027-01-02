@@ -26,7 +26,8 @@ from enum import Enum
 from typing import Annotated, Literal, Union
 
 from pydantic import (
-    BaseModel, ConfigDict, Field, field_validator, model_validator,
+    BaseModel, ConfigDict, Field, field_validator, model_serializer,
+    model_validator,
 )
 
 SPEC_VERSION = 1
@@ -284,8 +285,33 @@ class Correlation(_Strict):
 
 
 class CompareGroups(_Strict):
+    """F7 — a measurement compared between groups of patients.
+
+    The groups are either the spec's declared ``groups`` (an age split) or,
+    with ``group_by`` (T-0044), one group per answer to a declared
+    categorical variable. Never both: a spec with ``group_by`` declares no
+    ``groups``. A patient without an answer is in no group.
+    """
     type: Literal["compare_groups"]
     vars: list[str] = Field(min_length=1)
+    group_by: str | None = None
+
+    @model_validator(mode="after")
+    def _distinct(self):
+        if self.group_by is not None and self.group_by in self.vars:
+            raise ValueError("compare_groups: 'group_by' must differ from "
+                             "the compared variable")
+        return self
+
+    @model_serializer(mode="wrap")
+    def _omit_unset_group_by(self, handler):
+        # Left out when unset: the hash of every spec stored before the field
+        # existed still matches, and a node that predates it still accepts an
+        # age split.
+        out = handler(self)
+        if self.group_by is None:
+            out.pop("group_by", None)
+        return out
 
 
 class OverTime(_Strict):
@@ -569,7 +595,8 @@ class AnalysisSpec(_Strict):
         for i, a in enumerate(self.analyses):
             refs = list(getattr(a, "vars", []) or [])
             refs += list(getattr(a, "predictors", []) or [])
-            if a.type == "kaplan_meier" and a.group_by:
+            if a.type in ("kaplan_meier", "compare_groups") \
+                    and a.group_by is not None:
                 refs.append(a.group_by)
             for attr in ("var", "row", "col", "before", "after",
                          "variable", "compare_var", "time", "event",
@@ -581,9 +608,14 @@ class AnalysisSpec(_Strict):
                 if ref not in known:
                     raise ValueError(
                         f"analyses[{i}] ({a.type}): unknown variable '{ref}'")
-            if a.type == "compare_groups" and len(self.groups) < 2:
-                raise ValueError(
-                    "analyses: compare_groups needs at least two groups")
+            if a.type == "compare_groups":
+                if a.group_by is not None and self.groups:
+                    raise ValueError(
+                        "analyses: compare_groups takes its groups from "
+                        "'group_by' or from the spec's 'groups', not both")
+                if a.group_by is None and len(self.groups) < 2:
+                    raise ValueError(
+                        "analyses: compare_groups needs at least two groups")
 
         # Windows and over_time are expressed relative to the index event.
         needs_index = any(v.window_days is not None for v in self.variables) \

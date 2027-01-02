@@ -446,3 +446,21 @@
 - analyse_app/tests/test_phase5_ui_and_export.py
 - docs/user_manual.md
 - changed_files.md
+
+2027-01-02 T-0044 compare a measurement by answer, sex or age limit (NOT deployed; app and all nodes TOGETHER):
+- analyse_app/app/analyse/choices.py
+- analyse_app/app/coordinator/merge.py
+- analyse_app/app/engine/compare_groups.py
+- analyse_app/app/node/runner.py
+- analyse_app/app/privacy/disclosure.py
+- analyse_app/app/routes/analysis.py
+- analyse_app/app/spec/models.py
+- analyse_app/app/templates/analysis_question.html
+- analyse_app/app/ui/sentences.py
+- analyse_app/tests/test_compare_by_choice_t0044.py (new)
+- analyse_app/tests/test_analysis_two_roads_t0043.py
+- docs/analyse/analysis-spec-v1.schema.json
+- docs/technical.md
+- docs/user_manual.md
+- readme.md
+- changed_files.md

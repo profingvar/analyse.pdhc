@@ -104,6 +104,7 @@ def _run(spec: AnalysisSpec) -> tuple[Any, str]:
 def _log_run(spec: AnalysisSpec, result) -> None:
     """Who asked what of which sources. Before the answer is shown: a run on
     real sources that cannot be logged is not delivered."""
+    from app.coordinator.merge import holds_suppressed
     from app.privacy.disclosure import DisclosurePolicy
     from app.services.audit import _org_ids, _session_id, _user_guid
     from app.services.run_audit import record_run
@@ -115,6 +116,7 @@ def _log_run(spec: AnalysisSpec, result) -> None:
                policy=DisclosurePolicy(k_min=k_min),
                suppression_applied=(
                    any(isinstance(s.n_patients, str) for s in result.sources)
+                   or holds_suppressed(result.results)
                    or SUPPRESSED in json.dumps(result.results, default=str)))
 
 
@@ -339,19 +341,55 @@ def _crosstab_block(block, pooled, k_min, lang):
     block["sentence"] = " ".join(said) or None
 
 
-def _compare_block(block, pooled, k_min, lang, caption=None):
+#: Longest group name the interval plot has room for; the table has it whole.
+_PLOT_LABEL = 26
+
+
+def _group_order(groups, spec, a) -> list[str]:
+    """Answers in natural order, declared groups as declared. Decided here as
+    well as in the engine: a stored run comes back from JSONB with its keys
+    in another order."""
+    if getattr(a, "group_by", None):
+        from app.engine.compare_groups import answer_order
+        return sorted(groups, key=answer_order)
+    declared = [g.name for g in getattr(spec, "groups", None) or []]
+    return ([n for n in declared if n in groups]
+            + [n for n in groups if n not in declared])
+
+
+def _pairs(names, comps, lang) -> list[tuple[str, str, dict[str, Any]]]:
+    """(reference, other, comparison) in the order of the groups. The engine
+    may have met two groups the other way round; the sign follows its key."""
+    out = []
+    for i, a in enumerate(names):
+        for b in names[i + 1:]:
+            for ref, other in ((a, b), (b, a)):
+                comp = comps.get(f"{ref} vs {other}")
+                if comp:
+                    out.append((_label(ref, lang), _label(other, lang), comp))
+                    break
+    return out
+
+
+def _compare_block(block, pooled, k_min, lang, caption=None, spec=None,
+                   analysis=None):
     groups = pooled.get("groups") or {}
-    comps = pooled.get("comparisons") or {}
+    names = _group_order(groups, spec, analysis)
+    pairs = _pairs(names, pooled.get("comparisons") or {}, lang)
     pct = _pct_label(pooled.get("ci_level", 0.95))
     head = (("Grupp", "Patienter", "Medel", f"{pct} KI")
             if lang == "sv" else ("Group", "Patients", "Mean", f"{pct} CI"))
     rows, marks = [], []
-    for name, g in groups.items():
+    for name in names:
+        g = groups[name]
+        name = _label(name, lang)
         lo, hi = _interval(g)
         rows.append([name, _show(g.get("n"), k_min),
                      None if g.get("mean") is None else round(g["mean"], 2),
                      "" if lo is None else f"{lo:.2f}–{hi:.2f}"])
-        marks.append({"label": name, "estimate": g.get("mean"),
+        short = (name if len(name) <= _PLOT_LABEL
+                 else name[:_PLOT_LABEL - 1] + "…")
+        marks.append({"label": short, "estimate": g.get("mean"),
                       "low": lo, "high": hi,
                       "note": "dolt" if lang == "sv" else "hidden"})
     if rows:
@@ -362,10 +400,31 @@ def _compare_block(block, pooled, k_min, lang, caption=None):
             marks, title=("Medelvärde per grupp" if lang == "sv"
                           else "Mean per group"),
             level=pooled.get("ci_level", 0.95), caption=caption)
+    # Three groups make three pairs; five make ten, which is a table to read
+    # and not a paragraph.
     said = []
-    for pair, comp in comps.items():
-        a, _, b = str(pair).partition(" vs ")
-        said.append(sentences.comparison_sentence(a, b or pair, comp, lang))
+    if len(pairs) <= 3:
+        said = [sentences.comparison_sentence(a, b, comp, lang,
+                                              disclaimer=len(pairs) == 1)
+                for a, b, comp in pairs]
+    if len(pairs) > 1:
+        said.append(sentences.many_comparisons_sentence(lang))
+        block["table"] += charts.data_table(
+            ["Jämförelse", "Skillnad i medel", f"{pct} KI",
+             "Standardiserad skillnad", "p"] if lang == "sv" else
+            ["Comparison", "Difference in mean", f"{pct} CI",
+             "Standardised difference", "p"],
+            [[f"{b} jämfört med {a}" if lang == "sv"
+              else f"{b} compared with {a}",
+              _fmt(comp.get("difference")),
+              "–" if _interval(comp)[0] is None else
+              "{:.2f} – {:.2f}".format(*_interval(comp)),
+              _fmt(comp.get("smd")), _p(comp.get("p_value"))]
+             for a, b, comp in pairs],
+            caption=("Skillnader mellan grupperna" if lang == "sv"
+                     else "Differences between the groups"))
+    if pooled.get("groups_withheld"):
+        block["notes"].append(sentences.withheld_groups_sentence(lang))
     if pooled.get("suppressed") or any(
             isinstance(g, dict) and g.get("suppressed")
             for g in groups.values()):
@@ -960,7 +1019,8 @@ def _render_result(result, mode: str, lang: str, spec: Any = None,
             elif kind == "crosstab":
                 _crosstab_block(block, pooled, k_min, lang)
             elif kind == "compare_groups":
-                _compare_block(block, pooled, k_min, lang, caption)
+                _compare_block(block, pooled, k_min, lang, caption, spec,
+                               _analysis_of(spec, r))
             elif kind == "over_time" and pooled.get("bins"):
                 # Until 2026-12-24 this asked for `series`, which the engine
                 # has never produced, so no trend was ever drawn.
@@ -1062,13 +1122,18 @@ def _choices() -> ch.Choices:
 
 
 def _form_page(choices, form=None, error=None, status=200):
+    categories = choices.categories()
     return render_template(
         "analysis_question.html", c=choices, form=form or {}, error=error,
         aggs=ch.AGGS, live=_can_run_live(), expert=may_analyse_all(),
         analyses=ch.ANALYSES, k_levels=ch.K_LEVELS, ci_levels=ch.CI_LEVELS,
         sexes=ch.SEXES, consents=ch.CONSENTS, age_splits=ch.AGE_SPLITS,
         trend_steps=ch.TREND_STEPS, improved=ch.IMPROVED,
-        categories=choices.categories(),
+        categories=categories,
+        compare_cat=((form or {}).get("compare_category")
+                     or next((c for c in categories if c.startswith("coded:")),
+                             ch.SEX_CATEGORY)),
+        compare_by=ch.COMPARE_BY, compare_by_now=ch.compare_by(form or {}),
         forest_groups=ch.FOREST_GROUPS, km_steps=ch.KM_STEPS,
         km_default_step=ch.KM_DEFAULT_STEP, families=ch.FAMILIES,
         max_predictors=ch.MAX_PREDICTORS, binaries=choices.binaries(),

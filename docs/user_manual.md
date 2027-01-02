@@ -61,7 +61,7 @@ ja/nej-svar") and those two cannot be selected.
 | Täckning: hur många som har värden | **F4 Completeness** | How many patients have a value, and the share missing, per measurement |
 | Samband mellan två mätvärden, med regressionslinje | **F5 Association** | Correlation, a fitted regression line with a shaded confidence band, and the line's statistics |
 | Korstabell: två svar mot varandra | **F6 Cross-table** | A two-way table with row and column totals, chi-square and Cramér's V |
-| Jämför åldersgrupper | **F7 Compare groups** | Average per age group with confidence intervals, and the difference between the groups |
+| Jämför grupper | **F7 Compare groups** | Average of the measurement per group, with confidence intervals, and the difference between each pair of groups. The groups are the answers to a question, sex, or two age groups |
 | Förlopp över tid | **F9 Course over time** | Average per week, month or quarter since each patient's first measurement, with a confidence band |
 | Förändring hos samma patienter: före och efter | **F10 Before and after** | Each patient's first value against their latest: average change, its confidence interval, a paired t-test, effect size and how many improved |
 | Skogsdiagram: jämför källor eller kliniker | **F8 Forest plot** | One estimate per source or clinic with its confidence interval, two pooled estimates (fixed effect and random effects) and how much the sites disagree (heterogeneity) |
@@ -99,7 +99,9 @@ The other fields appear when the question uses them:
 | Andra mätvärdet | **Second measurement** (optional for F4). The same measurement twice makes F5 compare each patient's first value with their latest | F4, F5 |
 | Svar att räkna | **Answer to count** | F3 |
 | Korstabellens rader / kolumner | **Cross-table rows / columns**: two different answers | F6 |
-| Åldersgräns | **Age limit**: under the limit against the limit and older | F7 |
+| Dela in patienterna efter | **Group the patients by**: the answer to a question or sex (Svar på envals-/flervalsfråga eller kön), or an age limit (Åldersgräns) | F7 |
+| Svar som delar in patienterna | **Answer that groups the patients**: one group per answer. A patient's latest answer counts, also for a question where several answers are allowed, so nobody is in two groups. Patients without an answer are in no group | F7 by answer |
+| Åldersgräns | **Age limit**: under the limit against the limit and older | F7 by age |
 | Tidssteg | **Time step**: per week (12 weeks), per month (12 months) or per quarter (2 years). Day 0 is each patient's own first measurement | F9 |
 | Vilken riktning är bättre? | **Which direction is better?** If stated, the answer also shows the share of patients who improved | F10 |
 | Varje rad i skogsdiagrammet | **Each row of the forest plot**: per source (Per källa) or per clinic (Per klinik) | F8 |
@@ -109,6 +111,12 @@ The other fields appear when the question uses them:
 | Minsta tidssteg | **Smallest time step**: 7, 14, 30 (default), 60, 90, 180 or 365, in the time's own unit | F11 |
 | Ja/nej-utfall | **Yes/no outcome** | F12 logistic |
 | Förklarande variabler | **Explanatory variables**: tick 1 to 10. Measurements, yes/no answers, the number of measurements of something, and birth year | F12 |
+
+**Small answer groups in F7.** With two groups, nothing is shown if either is
+too small. With three or more answers, the small groups are left out and the
+others are still compared; sometimes a larger group is left out as well, so
+that the small ones cannot be worked out. The answer says that this happened,
+but not which answers it concerns.
 
 The outcome cannot also be an explanatory variable. Explanatory variables
 must be numbers or coded 0/1; a category such as sex cannot be used directly.

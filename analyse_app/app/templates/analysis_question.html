@@ -134,6 +134,24 @@
         </select>
       </div>
       <div class="field" data-show="compare_groups">
+        <span class="label" id="compare-by-label">Dela in patienterna efter</span>
+        <div class="inline" role="radiogroup" aria-labelledby="compare-by-label">
+          {% for key, text in compare_by.items() %}
+            <label class="choice"><input type="radio" name="compare_by" value="{{ key }}" {{ 'checked' if compare_by_now == key }}> {{ text }}</label>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="field" data-show="compare_by_category">
+        <label for="compare_category">Svar som delar in patienterna</label>
+        <select id="compare_category" name="compare_category">
+          {% for key, cat in categories.items() %}
+            <option value="{{ key }}" {{ 'selected' if compare_cat == key }}{% if not cat.from.startswith("demographics.") %} title="{{ cat.from }}"{% endif %}>{{ cat.label }}</option>
+          {% endfor %}
+        </select>
+        <span class="muted">En grupp per svar. Patientens senaste svar gäller, och den som inte har svarat ingår inte i någon grupp.
+          Små grupper visas inte.</span>
+      </div>
+      <div class="field" data-show="compare_by_age">
         <label for="split_age">Åldersgräns</label>
         <select id="split_age" name="split_age">
           {% for a in age_splits %}
@@ -344,6 +362,10 @@
     var now = [regression ? (road === "choice" ? "logistic" : "linear") : pick.value];
     // Sex alone names no measurement, so it must be asked among whom.
     if (now[0] === "frequency" && $("category").value === "sex") now.push("sex");
+    if (now[0] === "compare_groups") {
+      var by = all("[name=compare_by]");
+      now.push("compare_by_" + (by.find(function (b) { return b.checked; }) || by[0]).value);
+    }
     var fits = function (keys) {
       return keys.split(" ").some(function (k) { return now.indexOf(k) >= 0; });
     };

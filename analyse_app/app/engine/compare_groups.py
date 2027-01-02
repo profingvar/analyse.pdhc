@@ -28,10 +28,22 @@ from .ci import DEFAULT_CI_LEVEL, stamp, t_crit
 KIND = "compare_groups"
 
 
+def answer_order(name: Any) -> tuple[int, float, str]:
+    """Sort key for answers: numbers by size ("2" before "10"), then text."""
+    try:
+        x = float(name)
+    except (TypeError, ValueError):
+        x = math.nan
+    return (0, x, "") if math.isfinite(x) else (1, 0.0, str(name).lower())
+
+
 def local(groups: dict[str, Sequence[Any]], *, source: str | None = None,
-          categorical: bool = False, k_min: int = 5) -> Partial:
+          categorical: bool = False, k_min: int = 5,
+          by_answer: bool = False) -> Partial:
+    """``by_answer``: one group per answer, so no patient is in two groups.
+    It decides which disclosure rule applies and the order of the groups."""
     return Partial(kind=KIND, source=source, data={
-        "categorical": categorical,
+        "categorical": categorical, "by_answer": by_answer,
         "groups": {name: describe.local(vals, categorical=categorical,
                                         k_min=k_min).data
                    for name, vals in groups.items()},
@@ -45,6 +57,9 @@ def merge(partials: Sequence[Partial]) -> Partial:
         for n in p.data["groups"]:
             if n not in names:
                 names.append(n)
+    by_answer = all(p.data.get("by_answer") for p in parts)
+    if by_answer:
+        names.sort(key=answer_order)
     merged: dict[str, Any] = {}
     for n in names:
         subs = [Partial(kind=describe.KIND, data=p.data["groups"][n])
@@ -52,6 +67,7 @@ def merge(partials: Sequence[Partial]) -> Partial:
         merged[n] = describe.merge(subs).data
     return Partial(kind=KIND, by_source=_merge_by_source(parts), data={
         "categorical": parts[0].data["categorical"],
+        "by_answer": by_answer,
         "groups": merged, "n_sources": len(parts)})
 
 
@@ -106,7 +122,8 @@ def finalize(partial: Partial, policy: DisclosurePolicy, *,
              ci_level: float = DEFAULT_CI_LEVEL) -> Result:
     d = partial.data
     ns = {name: g["n"] for name, g in d["groups"].items()}
-    gate = safe_group_comparison(ns, policy)
+    gate = safe_group_comparison(ns, policy,
+                                 disjoint=bool(d.get("by_answer")))
     notes = ["Groups are described and compared. A difference between them "
              "does not show that one thing caused the other."]
 
@@ -117,25 +134,39 @@ def finalize(partial: Partial, policy: DisclosurePolicy, *,
         return Result(kind=KIND, pooled={"suppressed": True}, notes=notes,
                       by_source=partial.by_source, exactness=EXACT)
 
+    withheld = gate.get("withheld") or set()
+    shown = {name: g for name, g in d["groups"].items()
+             if name not in withheld}
+    if withheld:
+        # Neither how many, nor which, nor why each one went: that would say
+        # which answers are rare.
+        notes.append("Some answer groups are not shown, to protect small "
+                     "groups. Sometimes a larger group is withheld as well, "
+                     "so that the small ones cannot be worked out.")
+
     summary = {name: describe.finalize(
         Partial(kind=describe.KIND, data=g), policy).pooled
-        for name, g in d["groups"].items()}
+        for name, g in shown.items()}
     if not d["categorical"]:
-        for name, g in d["groups"].items():
+        for name, g in shown.items():
             if isinstance(summary.get(name), dict) \
                     and not summary[name].get("suppressed"):
                 stamp(summary[name], _group_ci(g, ci_level), ci_level)
     pairs: dict[str, Any] = {}
-    names = list(d["groups"])
+    names = list(shown)
     if not d["categorical"]:
         for i, a in enumerate(names):
             for b in names[i + 1:]:
-                res = _welch(d["groups"][a], d["groups"][b], ci_level)
+                res = _welch(shown[a], shown[b], ci_level)
                 if res:
                     pairs[f"{a} vs {b}"] = res
         notes.append("Differences, their confidence intervals and the "
                      "standardised difference are exact across sources.")
+    pooled = {"groups": summary, "comparisons": pairs,
+              "ci_level": ci_level, "suppressed": False}
+    if withheld:
+        # Read by the coordinator, which then shows no source's own figures:
+        # a withheld group would be the pooled one minus the others.
+        pooled["groups_withheld"] = True
     return Result(kind=KIND, exactness=EXACT, by_source=partial.by_source,
-                  notes=notes,
-                  pooled={"groups": summary, "comparisons": pairs,
-                          "ci_level": ci_level, "suppressed": False})
+                  notes=notes, pooled=pooled)
