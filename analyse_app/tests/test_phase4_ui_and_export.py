@@ -106,7 +106,7 @@ class TestQuestionForm:
     def test_the_form_loads_nothing_from_another_origin(self, client):
         page = client.get("/analysis").get_data(as_text=True)
         assert not EXTERNAL.search(page)
-        assert "<script" not in page
+        assert not re.search(r"<script[^>]*src", page)   # inline only (T-0043)
 
     def test_the_form_still_posts_to_the_same_gated_route(self, client):
         page = client.get("/analysis").get_data(as_text=True)

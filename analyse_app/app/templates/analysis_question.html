@@ -23,24 +23,69 @@
   {% endif %}
 
   {% if c.measures %}
-  {% set chosen = form.get('analysis') or 'describe' %}
-  <form class="card" method="post" action="{{ url_for('analysis.ask') }}">
+  {% set chosen = form.get('analysis') if form.get('analysis') in analyses else 'describe' %}
+  {% set keys = categories|list %}
+  {% set cat1 = form.get('category') or (keys[1] if keys|length > 1 else keys[0]) %}
+  {% set cat2 = form.get('category2') or (keys|reject('equalto', cat1)|first) %}
+  {% set k_now = form.get('k_min') or '5' %}
+  {% set ci_now = form.get('ci_level') or '0.95' %}
+  {% set road_text = {
+    'continuous': ('Kontinuerliga mätvärden', 'Tal på en skala, t.ex. blodtryck, puls eller PEF.'),
+    'choice': ('Envals- och flervalssvar, ja/nej', 'Kodade svar, t.ex. EQ-5D-5L eller kodade anteckningssignaler.')} %}
+  {% set regression = {'continuous': 'Linjär regression: flera variabler förklarar ett mätvärde',
+                       'choice': 'Logistisk regression: flera variabler förklarar ett ja/nej-utfall'} %}
+  <form class="card" id="question-form" method="post" action="{{ url_for('analysis.ask') }}">
 
     <fieldset>
-      <legend>1. Vad vill du veta?</legend>
-      <div class="choices" role="radiogroup">
-        {% for key, item in analyses.items() %}
-          <label class="choice"><input type="radio" name="analysis" value="{{ key }}"
-            {{ 'checked' if chosen == key }}> {{ item[0] }}</label>
+      <legend>1. Välj typ av data</legend>
+      <div class="roads" role="radiogroup" aria-label="Typ av data">
+        {% for key, text in road_text.items() %}
+          <label class="road"><input type="radio" name="road" value="{{ key }}" {{ 'checked' if road == key }}>
+            <span><strong>{{ text[0] }}</strong><span class="muted">{{ text[1] }}</span></span></label>
         {% endfor %}
       </div>
     </fieldset>
 
     <fieldset>
-      <legend>2. Mätvärde</legend>
-      <div class="field">
-        <label for="measure">Mätvärde</label>
-        <select id="measure" name="measure" required>
+      <legend>2. Vad vill du veta?</legend>
+      {% for r, kinds in roads.items() %}
+      <div class="choices" role="radiogroup" aria-label="{{ road_text[r][0] }}" data-road-list="{{ r }}">
+        {% for key in kinds %}
+          {% set needs_binary = key == 'kaplan_meier' or (r == 'choice' and key == 'multivariable') %}
+          <label class="choice"><input type="radio" name="analysis" value="{{ key }}" data-road="{{ r }}"
+            {{ 'checked' if chosen == key and road == r }} {{ 'disabled' if needs_binary and not binaries }}>
+            {{ regression[r] if key == 'multivariable' else analyses[key][0] }}</label>
+        {% endfor %}
+        {% if not binaries %}
+          <p class="muted">Det finns inga ja/nej-svar (kodade 0/1) att välja just nu.
+             {{ 'Överlevnadskurvan' if r == 'continuous' else 'Logistisk regression' }} behöver ett sådant svar.</p>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </fieldset>
+
+    <fieldset>
+      <legend id="step3-legend">3. Välj mätvärde eller svar</legend>
+      <div class="field" data-show="frequency crosstab">
+        <label for="category"><span data-show="frequency">Svar att räkna</span><span data-show="crosstab">Korstabellens rader</span></label>
+        <select id="category" name="category">
+          {% for key, cat in categories.items() %}
+            <option value="{{ key }}" {{ 'selected' if cat1 == key }}{% if not cat.from.startswith("demographics.") %} title="{{ cat.from }}"{% endif %}>{{ cat.label }}</option>
+          {% endfor %}
+        </select>
+        <span class="muted">Frågan gäller patienter som har svaret (i en korstabell: båda svaren). För enbart kön väljer du också ett mätvärde.</span>
+      </div>
+      <div class="field" data-show="crosstab">
+        <label for="category2">Korstabellens kolumner</label>
+        <select id="category2" name="category2">
+          {% for key, cat in categories.items() %}
+            <option value="{{ key }}" {{ 'selected' if cat2 == key }}{% if not cat.from.startswith("demographics.") %} title="{{ cat.from }}"{% endif %}>{{ cat.label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field" data-show="describe histogram compare_groups over_time paired_change correlation completeness forest kaplan_meier linear sex">
+        <label for="measure" id="measure-label">Mätvärde</label>
+        <select id="measure" name="measure" {{ 'required' if road == 'continuous' }} data-required="describe histogram compare_groups over_time paired_change correlation completeness forest kaplan_meier linear sex">
           <option value="">Välj …</option>
           {% for key, m in c.measures.items() %}
             <option value="{{ key }}" {{ 'selected' if form.get('measure') == key }} title="{{ key }}">{{ c.label(key) }}</option>
@@ -51,7 +96,36 @@
           {% if c.readings %}Antalet gäller alla kliniker och hela tiden. Källor där färre än fem patienter
           har värdet räknas inte med.{% endif %}</span>
       </div>
-      <div class="field">
+      <div class="field" data-show="correlation completeness">
+        <label for="measure2">Andra mätvärdet <span class="muted" data-show="completeness">(valfritt)</span></label>
+        <select id="measure2" name="measure2" data-required="correlation">
+          <option value="">Inget valt</option>
+          {% for key, m in c.measures.items() %}
+            <option value="{{ key }}" {{ 'selected' if form.get('measure2') == key }} title="{{ key }}">{{ c.label(key) }}</option>
+          {% endfor %}
+        </select>
+        <span class="muted" data-show="correlation">Samma mätvärde två gånger jämför varje patients första värde med det senaste.</span>
+      </div>
+      <div class="field" data-show="logistic">
+        <label for="outcome_binary">Ja/nej-utfall</label>
+        <select id="outcome_binary" name="outcome_binary" data-required="logistic">
+          <option value="">Välj …</option>
+          {% for key, b in binaries.items() %}
+            <option value="{{ key }}" {{ 'selected' if form.get('outcome_binary') == key }} title="{{ b.from }}">{{ b.label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field" data-show="kaplan_meier">
+        <label for="km_event">Händelse</label>
+        <select id="km_event" name="km_event" data-required="kaplan_meier">
+          <option value="">Välj …</option>
+          {% for key, b in binaries.items() %}
+            <option value="{{ key }}" {{ 'selected' if form.get('km_event') == key }} title="{{ b.from }}">{{ b.label }}</option>
+          {% endfor %}
+        </select>
+        <span class="muted">1 = händelsen inträffade vid tiden, 0 = patienten följdes så länge utan händelsen.</span>
+      </div>
+      <div class="field" data-show="describe histogram compare_groups correlation completeness forest linear logistic">
         <label for="agg">Om en patient har flera värden</label>
         <select id="agg" name="agg">
           {% for key, text in aggs.items() %}
@@ -59,78 +133,40 @@
           {% endfor %}
         </select>
       </div>
-    </fieldset>
-
-    <fieldset>
-      <legend>3. Bara för vissa frågor</legend>
-      <div class="field">
-        <label for="measure2">Andra mätvärdet <span class="muted">(samband; täckning)</span></label>
-        <select id="measure2" name="measure2">
-          <option value="">Inget</option>
-          {% for key, m in c.measures.items() %}
-            <option value="{{ key }}" {{ 'selected' if form.get('measure2') == key }} title="{{ key }}">{{ c.label(key) }}</option>
-          {% endfor %}
-        </select>
-        <span class="muted">Samma mätvärde två gånger jämför varje patients första värde med det senaste.</span>
-      </div>
-      <div class="field">
-        <label for="category">Vad som räknas <span class="muted">(andelar; korstabellens rader)</span></label>
-        <select id="category" name="category">
-          {% for key, cat in categories.items() %}
-            <option value="{{ key }}" {{ 'selected' if form.get('category') == key }}{% if not cat.from.startswith("demographics.") %} title="{{ cat.from }}"{% endif %}>{{ cat.label }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div class="field">
-        <label for="category2">Korstabellens kolumner</label>
-        <select id="category2" name="category2">
-          {% for key, cat in categories.items() %}
-            <option value="{{ key }}" {{ 'selected' if form.get('category2', (categories|list)[1] if categories|length > 1 else '') == key }}{% if not cat.from.startswith("demographics.") %} title="{{ cat.from }}"{% endif %}>{{ cat.label }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div class="field">
-        <label for="split_age">Åldersgräns <span class="muted">(jämför åldersgrupper)</span></label>
+      <div class="field" data-show="compare_groups">
+        <label for="split_age">Åldersgräns</label>
         <select id="split_age" name="split_age">
           {% for a in age_splits %}
             <option value="{{ a }}" {{ 'selected' if (form.get('split_age') or '65') == a|string }}>Under {{ a }} år mot {{ a }} år och äldre</option>
           {% endfor %}
         </select>
       </div>
-      <div class="field">
-        <label for="trend_step">Tidssteg <span class="muted">(förlopp; dag 0 är patientens första mätning)</span></label>
+      <div class="field" data-show="over_time">
+        <label for="trend_step">Tidssteg <span class="muted">(dag 0 är patientens första mätning)</span></label>
         <select id="trend_step" name="trend_step">
           {% for key, step in trend_steps.items() %}
             <option value="{{ key }}" {{ 'selected' if (form.get('trend_step') or 'month') == key }}>{{ step[0] }}</option>
           {% endfor %}
         </select>
       </div>
-      <div class="field">
-        <label for="improved_when">Vilken riktning är bättre? <span class="muted">(före och efter)</span></label>
+      <div class="field" data-show="paired_change">
+        <label for="improved_when">Vilken riktning är bättre?</label>
         <select id="improved_when" name="improved_when">
           {% for key, text in improved.items() %}
             <option value="{{ key }}" {{ 'selected' if (form.get('improved_when') or '') == key }}>{{ text }}</option>
           {% endfor %}
         </select>
       </div>
-    </fieldset>
-
-    <fieldset>
-      <legend>3b. Skogsdiagram, överlevnadskurva och regression</legend>
-      {% if not binaries %}
-        <p class="muted">Det finns inga ja/nej-svar (kodade 0/1) att välja just nu.
-           Överlevnadskurvan och logistisk regression behöver ett sådant svar.</p>
-      {% endif %}
-      <div class="field">
-        <label for="forest_group">Varje rad i skogsdiagrammet <span class="muted">(skogsdiagram)</span></label>
+      <div class="field" data-show="forest">
+        <label for="forest_group">Varje rad i skogsdiagrammet</label>
         <select id="forest_group" name="forest_group">
           {% for key, text in forest_groups.items() %}
             <option value="{{ key }}" {{ 'selected' if (form.get('forest_group') or 'node') == key }}>{{ text }}</option>
           {% endfor %}
         </select>
       </div>
-      <div class="field">
-        <label for="compare_var">Jämför ja mot nej <span class="muted">(skogsdiagram, valfritt)</span></label>
+      <div class="field" data-show="forest">
+        <label for="compare_var">Jämför ja mot nej <span class="muted">(valfritt)</span></label>
         <select id="compare_var" name="compare_var">
           <option value="">Ingen jämförelse: medelvärde per rad</option>
           {% for key, b in binaries.items() %}
@@ -139,17 +175,7 @@
         </select>
         <span class="muted">Med en jämförelse visar varje rad skillnaden i medelvärde, ja minus nej.</span>
       </div>
-      <div class="field">
-        <label for="km_event">Händelse <span class="muted">(överlevnadskurva; tiden är mätvärdet ovan, patientens senaste värde)</span></label>
-        <select id="km_event" name="km_event">
-          <option value="">Välj …</option>
-          {% for key, b in binaries.items() %}
-            <option value="{{ key }}" {{ 'selected' if form.get('km_event') == key }} title="{{ b.from }}">{{ b.label }}</option>
-          {% endfor %}
-        </select>
-        <span class="muted">1 = händelsen inträffade vid tiden, 0 = patienten följdes så länge utan händelsen.</span>
-      </div>
-      <div class="row">
+      <div class="row" data-show="kaplan_meier">
         <div class="field">
           <label for="km_group">Dela upp kurvan efter <span class="muted">(valfritt)</span></label>
           <select id="km_group" name="km_group">
@@ -169,7 +195,7 @@
           <span class="muted">I tidens egen enhet, oftast dagar. Källan gör stegen bredare vid behov.</span>
         </div>
       </div>
-      <div class="field">
+      <div class="field" id="family-field">
         <label for="family">Typ av regression <span class="muted">(flera variabler)</span></label>
         <select id="family" name="family">
           {% for key, text in families.items() %}
@@ -178,17 +204,8 @@
         </select>
         <span class="muted">Linjär: utfallet är mätvärdet ovan. Logistisk: utfallet väljs nedan.</span>
       </div>
-      <div class="field">
-        <label for="outcome_binary">Ja/nej-utfall <span class="muted">(logistisk regression)</span></label>
-        <select id="outcome_binary" name="outcome_binary">
-          <option value="">Välj …</option>
-          {% for key, b in binaries.items() %}
-            <option value="{{ key }}" {{ 'selected' if form.get('outcome_binary') == key }} title="{{ b.from }}">{{ b.label }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div class="field">
-        <span class="label">Förklarande variabler <span class="muted">(regression, 1–{{ max_predictors }})</span></span>
+      <div class="field" data-show="linear logistic">
+        <span class="label">Förklarande variabler <span class="muted">(välj 1–{{ max_predictors }})</span></span>
         <div class="choices" id="predictors">
           {% for key, p in predictors.items() %}
             <label class="choice"{% if not p.from.startswith("demographics.") %} title="{{ p.from }}"{% endif %}><input type="checkbox" name="predictors" value="{{ key }}" {{ 'checked' if key in chosen_predictors }}> {{ p.label }}</label>
@@ -265,8 +282,9 @@
          eftersom deras värden annars skulle kunna räknas ut.</p>
     </fieldset>
 
-    <fieldset>
-      <legend>5. Skydd och säkerhet i svaret</legend>
+    <details class="fold"{{ ' open' if k_now != '5' or ci_now != '0.95' }}>
+      <summary>5. Skydd och säkerhet i svaret
+        <span class="muted" id="protection-now">k = {{ k_now }} · {{ (ci_levels.get(ci_now, 0.95) * 100)|round|int }} % KI</span></summary>
       <div class="row">
         <div class="field">
           <label for="k_min">Anonymitetsnivå (minsta gruppstorlek)</label>
@@ -286,7 +304,7 @@
           </select>
         </div>
       </div>
-    </fieldset>
+    </details>
 
     <button type="submit">Visa svaret</button>
   </form>
@@ -297,5 +315,59 @@
      Grupper med färre än fem patienter visas inte (eller färre än den nivå du valt).
      Varje fråga loggas.</p>
 </main>
+<script>
+// T-0043: show only the fields the chosen question needs. A hidden field is
+// also disabled: it is neither sent nor allowed to stop the form. Without
+// JavaScript every field is shown and the form still works.
+(function () {
+  var form = document.getElementById("question-form");
+  if (!form) return;
+  var $ = function (id) { return document.getElementById(id); };
+  var all = function (sel, root) { return Array.from((root || form).querySelectorAll(sel)); };
+  var FIRST = { continuous: "describe", choice: "frequency" };
+  var MEASURE = { kaplan_meier: "Tid till händelsen (patientens senaste värde)",
+                  linear: "Utfall: mätvärdet som ska förklaras",
+                  correlation: "Första mätvärdet",
+                  sex: "Bland patienter som har mätvärdet" };
+
+  function sync() {
+    var roads = all("[name=road]"), kinds = all("[name=analysis]");
+    var road = (roads.find(function (r) { return r.checked; }) || roads[0]).value;
+    var pick = kinds.find(function (k) { return k.checked; });
+    if (!pick || pick.disabled || pick.dataset.road !== road) {
+      pick = kinds.find(function (k) { return k.dataset.road === road && k.value === FIRST[road]; });
+      pick.checked = true;
+    }
+    all("[data-road-list]").forEach(function (l) { l.hidden = l.dataset.roadList !== road; });
+
+    var regression = pick.value === "multivariable";
+    var now = [regression ? (road === "choice" ? "logistic" : "linear") : pick.value];
+    // Sex alone names no measurement, so it must be asked among whom.
+    if (now[0] === "frequency" && $("category").value === "sex") now.push("sex");
+    var fits = function (keys) {
+      return keys.split(" ").some(function (k) { return now.indexOf(k) >= 0; });
+    };
+    all("[data-show]").forEach(function (box) {
+      box.hidden = !fits(box.dataset.show);
+      all("select, input", box).forEach(function (c) {
+        c.disabled = box.hidden;
+        c.required = !box.hidden && !!c.dataset.required && fits(c.dataset.required);
+      });
+    });
+    $("family-field").hidden = true;
+    $("family").disabled = !regression;
+    $("family").value = road === "choice" ? "binomial" : "gaussian";
+
+    $("measure-label").textContent = MEASURE[now[now.length - 1]] || "Mätvärde";
+    $("step3-legend").textContent = road === "choice" ? "3. Välj svar" : "3. Välj mätvärde";
+    $("protection-now").textContent = "k = " + $("k_min").value + " · " +
+      Math.round($("ci_level").value * 100) + " % KI";
+  }
+  form.addEventListener("change", sync);
+  // The browser's Back button restores the choices after the page has loaded.
+  window.addEventListener("pageshow", sync);
+  sync();
+})();
+</script>
 </body>
 </html>

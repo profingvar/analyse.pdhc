@@ -432,3 +432,17 @@
 - analyse_app/tests/test_ui.py
 - docs/user_manual.md
 - changed_files.md
+
+2027-01-02 T-0043 question form: two roads, only the fields the question needs (NOT deployed):
+- analyse_app/app/analyse/choices.py
+- analyse_app/app/node/cohort_criteria.py
+- analyse_app/app/routes/analysis.py
+- analyse_app/app/spec/models.py
+- analyse_app/app/templates/_analysis_style.html
+- analyse_app/app/templates/analysis_answer.html
+- analyse_app/app/templates/analysis_question.html
+- analyse_app/tests/test_analysis_two_roads_t0043.py (new)
+- analyse_app/tests/test_phase4_ui_and_export.py
+- analyse_app/tests/test_phase5_ui_and_export.py
+- docs/user_manual.md
+- changed_files.md

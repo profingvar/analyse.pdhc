@@ -116,6 +116,11 @@ class AgeBand(_Strict):
         return self
 
 
+#: `{"op": "!=", "value": ANY_ANSWER}` selects everyone with an answer, also a
+#: boolean or a code (T-0043). See app/node/cohort_criteria.py.
+ANY_ANSWER = -1e12
+
+
 class ObservationCriterion(_Strict):
     observation: str = Field(min_length=1)
     op: Op

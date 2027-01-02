@@ -30,14 +30,28 @@ out, or an administrator ends your session, access stops at once.
 
 ## Asking a question, step by step
 
-The form has five parts (part 3 has a second block for the forest plot,
-survival curve and regression). The labels on the page are in Swedish; the English
-meaning is given here.
+The form has five steps and shows **only the fields your question needs**. The
+labels on the page are in Swedish; the English meaning is given here.
 
-### 1. What do you want to know? (Vad vill du veta?)
+### 1. Choose the type of data (Välj typ av data)
+
+Pick one of two roads. Each road has its own questions in step 2.
+
+| Road | For | Questions |
+|---|---|---|
+| **Kontinuerliga mätvärden** (continuous measurements) | Numbers on a scale, such as blood pressure, pulse or PEF | F1, F2, F4, F5, F7, F8, F9, F10, F11, and F12 as linear regression |
+| **Envals- och flervalssvar, ja/nej** (single or multiple choice, yes/no) | Coded answers, such as EQ-5D-5L or coded note signals | F3, F6, and F12 as logistic regression |
+
+Changing road selects that road's first question: the summary (F1) or the
+shares per answer (F3).
+
+### 2. What do you want to know? (Vad vill du veta?)
 
 Pick one question. You never choose a statistical test: the tool picks the
-right method for the question.
+right method for the question. The survival curve and logistic regression need
+a **yes/no answer** (ja/nej-svar): a coded answer stored as 0 or 1, for example
+"readmitted" or "smoker". If there is none, the form says so ("Det finns inga
+ja/nej-svar") and those two cannot be selected.
 
 | Choice on the page | In English | What you get |
 |---|---|---|
@@ -52,18 +66,24 @@ right method for the question.
 | Förändring hos samma patienter: före och efter | **F10 Before and after** | Each patient's first value against their latest: average change, its confidence interval, a paired t-test, effect size and how many improved |
 | Skogsdiagram: jämför källor eller kliniker | **F8 Forest plot** | One estimate per source or clinic with its confidence interval, two pooled estimates (fixed effect and random effects) and how much the sites disagree (heterogeneity) |
 | Överlevnadskurva: tid till händelse (Kaplan–Meier) | **F11 Survival curve** | The share of patients still free of an event over time, with a confidence band, the median time and, for two or more groups, a log-rank test |
-| Flera förklarande variabler samtidigt (regression) | **F12 Multivariable regression** | How an outcome depends on up to ten explanatory variables at once: linear regression for a measurement, logistic regression (odds ratios) for a yes/no outcome |
+| Linjär regression / Logistisk regression | **F12 Multivariable regression** | How an outcome depends on up to ten explanatory variables at once: linear regression for a measurement, logistic regression (odds ratios) for a yes/no outcome |
 
-### 2. Measurement (Mätvärde)
+### 3. Choose measurement or answer (Välj mätvärde / Välj svar)
 
-Choose the measurement. The question is about **patients who have at least
-one value of it** in the chosen period. If a patient has several values, choose
-whether to use their average or their latest value.
+On the first road, choose the measurement. The question is about **patients who
+have at least one value of it** in the chosen period. Where it matters, also
+choose whether a patient with several values counts with their average or their
+latest value.
+
+On the second road there is no measurement to choose. The question is about
+**patients who have the answer you pick** (in a cross-table: both answers; in a
+logistic regression: the outcome). One exception: to count **sex** alone, also
+choose a measurement, which says among which patients.
 
 Each row reads **name (unit) · number of readings · GUID**, for example
 `bp_systolic (mmHg) · 3 400 mätningar · 64928bff…`. Use the GUID to tell apart
 concepts with similar names, and the number to see which one holds the data.
-The same GUIDs are shown in the other lists in part 3.
+The same GUIDs are shown in the other lists.
 
 - The number covers all clinics and all time, not your filters.
 - `minst` (at least) means that a source is not included: it did not answer, or
@@ -71,39 +91,24 @@ The same GUIDs are shown in the other lists in part 3.
 - `antal visas inte` means that no source could show its number safely.
 - Care staff limited to their own clinics see the GUID but no number.
 
-### 3. Only for some questions (Bara för vissa frågor)
-
-Fill in only the fields your question needs; the others are ignored.
-
-- **Second measurement** — for F5 (association) and F4 (completeness). If you
-  pick the same measurement twice, F5 compares each patient's first value with
-  their latest.
-- **What is counted** and **cross-table columns** — for F3 and F6. Choose two
-  different answers for a cross-table.
-- **Age limit** — for F7: under the limit against the limit and older.
-- **Time step** — for F9: per week (12 weeks), per month (12 months) or per
-  quarter (2 years). Day 0 is each patient's own first measurement.
-- **Which direction is better?** — for F10. Say whether a lower or a higher
-  value is an improvement, and the answer also shows the share of patients who
-  improved.
-
-The second block, **Skogsdiagram, överlevnadskurva och regression** (forest
-plot, survival curve and regression), holds the fields for F8, F11 and F12.
-Several of them need a **yes/no answer** (ja/nej-svar): a coded answer stored
-as 0 or 1, for example "readmitted" or "smoker". If no such answer is
-available, the form says so ("Det finns inga ja/nej-svar"), and the survival
-curve and logistic regression cannot be asked.
+The other fields appear when the question uses them:
 
 | Field on the page | In English | Used by |
 |---|---|---|
+| Om en patient har flera värden | **If a patient has several values**: average or latest. In logistic regression it applies to the explanatory measurements | F1, F2, F4, F5, F7, F8, F12 |
+| Andra mätvärdet | **Second measurement** (optional for F4). The same measurement twice makes F5 compare each patient's first value with their latest | F4, F5 |
+| Svar att räkna | **Answer to count** | F3 |
+| Korstabellens rader / kolumner | **Cross-table rows / columns**: two different answers | F6 |
+| Åldersgräns | **Age limit**: under the limit against the limit and older | F7 |
+| Tidssteg | **Time step**: per week (12 weeks), per month (12 months) or per quarter (2 years). Day 0 is each patient's own first measurement | F9 |
+| Vilken riktning är bättre? | **Which direction is better?** If stated, the answer also shows the share of patients who improved | F10 |
 | Varje rad i skogsdiagrammet | **Each row of the forest plot**: per source (Per källa) or per clinic (Per klinik) | F8 |
 | Jämför ja mot nej | **Compare yes with no** (optional). Without it each row is the average of the measurement; with it each row is the difference in average, yes minus no | F8 |
-| Händelse | **Event**: the yes/no answer the curve is about (1 = it happened, 0 = followed without it). The time is the measurement in part 2, the patient's latest value, for example follow-up time in days | F11 |
+| Händelse | **Event**: the yes/no answer the curve is about (1 = it happened, 0 = followed without it). The time is the chosen measurement, the patient's latest value, for example follow-up time in days | F11 |
 | Dela upp kurvan efter | **Split the curve by** (optional): sex, a coded answer or a number of measurements; one curve per group, at most 12 | F11 |
 | Minsta tidssteg | **Smallest time step**: 7, 14, 30 (default), 60, 90, 180 or 365, in the time's own unit | F11 |
-| Typ av regression | **Type of regression**: linear (Linjär, the outcome is the measurement in part 2) or logistic (Logistisk, the outcome is a yes/no answer) | F12 |
-| Ja/nej-utfall | **Yes/no outcome** for logistic regression | F12 |
-| Förklarande variabler | **Explanatory variables**: tick 1 to 10. Measurements (averaged or latest, as chosen in part 2), yes/no answers, the number of measurements of something, and birth year | F12 |
+| Ja/nej-utfall | **Yes/no outcome** | F12 logistic |
+| Förklarande variabler | **Explanatory variables**: tick 1 to 10. Measurements, yes/no answers, the number of measurements of something, and birth year | F12 |
 
 The outcome cannot also be an explanatory variable. Explanatory variables
 must be numbers or coded 0/1; a category such as sex cannot be used directly.
@@ -139,6 +144,9 @@ the question with and without the filter and work out the few patients' values
 by subtraction. Widen the filter, or remove it, to get an answer.
 
 ### 5. Protection and certainty in the answer (Skydd och säkerhet i svaret)
+
+This step is folded and shows the current levels, normally `k = 5 · 95 % KI`.
+Click it to change them.
 
 - **Anonymity level (k)** — the smallest group the answer may show:
   - `k = 5` (default) — the platform standard.

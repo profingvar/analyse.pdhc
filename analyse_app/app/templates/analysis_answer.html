@@ -20,7 +20,7 @@
   {% set summary = asked.analysis in ('describe', 'histogram') %}
   <div class="card">
     <h2>{% if summary %}{{ asked.measure }}{% else %}{{ asked.analysis_label }}{% endif %}</h2>
-    <p class="muted">{% if not summary %}{{ asked.about }} · {% endif %}{{ asked.clinic }} · {{ asked.period }} · {{ asked.agg }} · Enhet: {{ asked.unit }}</p>
+    <p class="muted">{% if not summary %}{{ asked.about }} · {% endif %}{{ asked.clinic }} · {{ asked.period }}{% if asked.agg %} · {{ asked.agg }}{% endif %}{% if asked.unit %} · Enhet: {{ asked.unit }}{% endif %}</p>
     {% if asked.filters %}<p class="muted">Urval: {{ asked.filters|join('; ') }}.</p>{% endif %}
     {% if summary %}
       {% if has_figure %}

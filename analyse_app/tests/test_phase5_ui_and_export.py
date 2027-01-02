@@ -221,7 +221,7 @@ class TestQuestionForm:
                                                        population):
         page = client.get("/analysis").get_data(as_text=True)
         assert not EXTERNAL.search(page)
-        assert "<script" not in page
+        assert not re.search(r"<script[^>]*src", page)   # inline only (T-0043)
 
 
 # ═══════════════════════════════════════════════════════════════════════

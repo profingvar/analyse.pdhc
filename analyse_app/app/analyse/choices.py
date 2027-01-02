@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 import requests
 
 from app.analyse.clinical_note import may_be_clinical_note
+from app.spec.models import ANY_ANSWER
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +50,24 @@ ANALYSES: dict[str, tuple[str, str]] = {
     "multivariable": ("Flera förklarande variabler samtidigt (regression)",
                       "F12"),
 }
+
+#: T-0043 — the form's two roads: the kind of data first, then the questions
+#: that fit it. `multivariable` is on both, as linear or logistic regression.
+ROADS: dict[str, tuple[str, ...]] = {
+    "continuous": ("describe", "histogram", "compare_groups", "over_time",
+                   "paired_change", "correlation", "completeness", "forest",
+                   "kaplan_meier", "multivariable"),
+    "choice": ("frequency", "crosstab", "multivariable"),
+}
+
+
+def road_of(form) -> str:
+    """The road a submitted (or empty) form belongs to."""
+    analysis = form.get("analysis")
+    if analysis == "multivariable":
+        return "choice" if form.get("family") == "binomial" else "continuous"
+    return "choice" if analysis in ROADS["choice"] else "continuous"
+
 
 #: F8 — what one row of the forest plot is.
 FOREST_GROUPS = {"node": "Per källa (vårdgivare eller region)",
@@ -408,6 +427,21 @@ def _var(variables: list[dict[str, Any]], name: str, src: str,
     return unique
 
 
+def _answered(picked: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Cohort criteria: everyone with a value for each thing picked. Sex is
+    not an observation, so it cannot select anyone."""
+    out: list[dict[str, Any]] = []
+    for c in picked:
+        if c["from"].startswith("demographics."):
+            continue
+        crit = ({"observation": c["from"], "op": ">=", "value": _ANY_VALUE}
+                if c["agg"] == "count" else
+                {"observation": c["from"], "op": "!=", "value": ANY_ANSWER})
+        if crit not in out:
+            out.append(crit)
+    return out
+
+
 def build(form, choices: Choices, sources: list[str]) -> tuple[dict, dict]:
     """(spec, the question in words). Raises BadChoice.
 
@@ -420,11 +454,16 @@ def build(form, choices: Choices, sources: list[str]) -> tuple[dict, dict]:
     regression, from the same kind of keys. Their yes/no variables are coded
     answers only (`Choices.binaries`), and every predictor is a key from
     `Choices.predictors` — never a name or a concept typed by the person.
+
+    T-0043: a question about answers (F3, F6, logistic F12) needs no measure.
+    It is then about the patients who have the answers it names. A measure
+    that IS sent still decides who is included, as before.
     """
     analysis = _one_of(form.get("analysis") or "describe", ANALYSES,
                        "Välj en fråga i listan.")
     measure = choices.measures.get(form.get("measure") or "")
-    if measure is None:
+    if measure is None and (form.get("measure")
+                            or road_of(form) != "choice"):
         raise BadChoice("Välj ett mätvärde i listan.")
     clinic = form.get("clinic") or ALL
     if clinic != ALL and clinic not in choices.clinics:
@@ -454,9 +493,13 @@ def build(form, choices: Choices, sources: list[str]) -> tuple[dict, dict]:
         clinics = sorted(choices.clinics)
         where = ("Alla mina kliniker" if len(clinics) > 1
                  else choices.clinics[clinics[0]])
-    guid, name = form["measure"], measure["name"]
-    variables: list[dict[str, Any]] = [{"name": name, "from": guid,
-                                        "agg": agg}]
+    guid = name = None
+    variables: list[dict[str, Any]] = []
+    include: list[dict[str, Any]] = []
+    if measure is not None:
+        guid, name = form["measure"], measure["name"]
+        variables = [{"name": name, "from": guid, "agg": agg}]
+        include = [{"observation": guid, "op": ">=", "value": _ANY_VALUE}]
     analyses: list[dict[str, Any]]
     extra: dict[str, Any] = {}
     about = name
@@ -508,19 +551,20 @@ def build(form, choices: Choices, sources: list[str]) -> tuple[dict, dict]:
             if form.get("category2") == form.get("category"):
                 raise BadChoice("Välj två olika svar till korstabellen.")
             picked.append(second)
-        for c in picked:
-            var = {"name": c["name"], "from": c["from"]}
-            if c["agg"]:
-                var["agg"] = c["agg"]
-            if all(v["name"] != c["name"] for v in variables):
-                variables.append(var)
+        if measure is None:
+            include = _answered(picked)
+            if not include:
+                raise BadChoice("Välj ett mätvärde: kön räknas bland "
+                                "patienter som har ett visst mätvärde.")
+        names = [_var(variables, c["name"], c["from"], c["agg"])
+                 for c in picked]
         if analysis == "frequency":
-            analyses = [{"type": "frequency", "vars": [first["name"]]}]
-            about = first["name"]
+            analyses = [{"type": "frequency", "vars": names}]
+            about = names[0]
         else:
-            analyses = [{"type": "crosstab", "row": first["name"],
-                         "col": picked[1]["name"]}]
-            about = f"{first['name']} mot {picked[1]['name']}"
+            analyses = [{"type": "crosstab", "row": names[0],
+                         "col": names[1]}]
+            about = f"{names[0]} mot {names[1]}"
     elif analysis == "compare_groups":
         try:
             split = int(form.get("split_age") or 65)
@@ -606,6 +650,8 @@ def build(form, choices: Choices, sources: list[str]) -> tuple[dict, dict]:
             outcome_from, outcome_agg = b["from"], b["agg"]
             variables = []
             outcome = _var(variables, b["name"], b["from"], b["agg"])
+            if measure is None:
+                include = _answered([b])
         else:
             outcome_from, outcome_agg, outcome = guid, agg, name
         keys = _getlist(form, "predictors")
@@ -648,8 +694,7 @@ def build(form, choices: Choices, sources: list[str]) -> tuple[dict, dict]:
     spec: dict[str, Any] = {
         "title": f"{label}. {about}: {where}, {period['label'].lower()}",
         "purpose": "statistics", "sources": list(sources),
-        "cohort": {"include": [
-            {"observation": guid, "op": ">=", "value": _ANY_VALUE}]},
+        "cohort": {"include": include},
         "variables": variables,
         "analyses": analyses, **extra}
     if analysis == "describe" and form.get("analysis") is None:
@@ -667,9 +712,14 @@ def build(form, choices: Choices, sources: list[str]) -> tuple[dict, dict]:
         spec["filters"] = filters
     if dedup:
         spec["linkage"] = "federation_sketch"
-    return spec, {"measure": name, "unit": measure["unit"],
-                  "units": measure["units"], "clinic": where,
-                  "period": period["label"], "agg": AGGS[agg],
+    return spec, {"measure": name,
+                  "unit": measure["unit"] if measure else None,
+                  "units": measure["units"] if measure else [],
+                  "clinic": where, "period": period["label"],
+                  # Without a measure, only a regression's explanatory
+                  # measurements are aggregated.
+                  "agg": (AGGS[agg] if measure or analysis == "multivariable"
+                          else None),
                   "analysis": analysis, "analysis_label": label,
                   "f_number": ANALYSES[analysis][1], "about": about,
                   "k_min": k_min, "ci_level": ci_level,

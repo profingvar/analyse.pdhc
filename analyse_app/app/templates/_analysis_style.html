@@ -48,6 +48,20 @@
   .label { display:block; font-weight:600; }
   input[type=number] { width:100%; font:inherit; padding:.45rem; border:1px solid #8a94a0;
                        border-radius:4px; }
+  /* T-0043: two roads, and only the fields the question needs */
+  [hidden] { display:none !important; }
+  .roads { display:grid; grid-template-columns:repeat(auto-fit,minmax(15rem,1fr)); gap:.7rem; }
+  label.road { display:flex; gap:.6rem; align-items:flex-start; margin:0; padding:.8rem .9rem;
+               font-weight:400; border:2px solid var(--border); border-radius:6px; cursor:pointer; }
+  label.road:has(input:checked) { border-color:var(--primary); background:#eef4fb; }
+  label.road input { margin-top:.3rem; }
+  label.road strong, label.road .muted { display:block; }
+  label.choice:has(input:disabled) { color:var(--muted); cursor:not-allowed; }
+  details.fold { border:1px solid var(--border); border-radius:6px; padding:.7rem 1rem;
+                 margin:0 0 1rem; }
+  details.fold summary { font-weight:700; }
+  details.fold summary .muted { font-weight:400; }
+  details.fold[open] summary { margin-bottom:.8rem; }
   .stamp { font-size:.8rem; color:var(--muted); border-top:1px dashed var(--border);
            margin:.6rem 0 0; padding-top:.35rem; }
   td.suppressed { background:#efefef; font-style:italic; }

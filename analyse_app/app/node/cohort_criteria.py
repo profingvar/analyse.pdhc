@@ -19,6 +19,9 @@ analyst asked about, reported under their question.
   spec.
 - **Several criteria are ANDed.** The field is `include`; a patient must meet
   all of them.
+- **`!= ANY_ANSWER` means "has an answer", of any kind (T-0043).** A coded
+  answer is often a boolean or a code, which no numeric comparison matches.
+  Every other predicate stays numeric.
 - **A criterion this node cannot evaluate is an ERROR, never a pass.**
   Skipping one silently is exactly the failure above, wearing a different hat.
 
@@ -36,7 +39,7 @@ import operator
 from typing import Any, Iterable
 
 from app.spec import AnalysisSpec
-from app.spec.models import AgeCriterion, ObservationCriterion
+from app.spec.models import ANY_ANSWER, AgeCriterion, ObservationCriterion, Op
 
 _OPS = {
     ">=": operator.ge, ">": operator.gt,
@@ -63,6 +66,8 @@ def _numeric(v: Any) -> float | None:
 def _satisfies(row: dict, crit: ObservationCriterion) -> bool:
     if row.get("concept") != crit.observation:
         return False
+    if crit.op is Op.ne and crit.value == ANY_ANSWER:
+        return row.get("value") not in (None, "")
     val = _numeric(row.get("value"))
     if val is None:
         # A non-numeric value for a numeric predicate is not a match. It is

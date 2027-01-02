@@ -1073,6 +1073,7 @@ def _form_page(choices, form=None, error=None, status=200):
         km_default_step=ch.KM_DEFAULT_STEP, families=ch.FAMILIES,
         max_predictors=ch.MAX_PREDICTORS, binaries=choices.binaries(),
         predictors=choices.predictors(),
+        roads=ch.ROADS, road=ch.road_of(form or {}),
         chosen_sexes=(form.getlist("sex") if hasattr(form, "getlist")
                       else []),
         chosen_predictors=(form.getlist("predictors")
